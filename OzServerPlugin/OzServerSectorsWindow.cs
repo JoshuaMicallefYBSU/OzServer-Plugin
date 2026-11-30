@@ -2737,6 +2737,17 @@ public class OzServerSectorsWindow : BaseForm
     // diverges from _tracker.Owned, and SyncOwnedFromTracker leaves it alone until Apply or Cancel.
     void StageSectorChange(SectorsVolumes.Sector sector, bool owned)
     {
+        // HF from a VHF position, or the other way (RadioRule): not staged at all.
+        if (owned
+            && !_sectorsSelected.Any(s => !s.IsDummy && s.Name == sector.Name)
+            && !RadioRule.Allows(sector, _sectorsSelected.Concat(_stagedRequests)))
+        {
+            RadioRule.Report(sector);
+            _availSectorsView.SelectedNode = null;
+            UpdateArrowButton();
+            return;
+        }
+
         // One enroute position more than this controller may work (issue #11), counting what is on
         // the Owned list and what is staged to be requested: not staged at all.
         if (owned

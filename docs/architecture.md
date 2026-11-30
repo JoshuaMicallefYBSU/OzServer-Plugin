@@ -124,6 +124,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `TagResumeRecovery.cs` | Restores this controller's own tags after a reconnect |
 | `FdrResumeActivation.cs` | Re-activates and positions other recent flights after a reconnect |
 | `InboundActivation.cs` | Activates pre-active IFR flights approaching held sectors from uncontrolled airspace |
+| `RadioRule.cs` | Keeps HF and VHF positions from opening each other's sectors |
 | `ServerClock.cs` | The server's clock as read off its replies, for comparing with server times and stamping log lines |
 | `ArrivalSectorGuard.cs` | Stops vatSys taking held sectors off the scope as their own controllers log on |
 | `ServerFdrSnapshot.cs` | The most recent server-side flight records, shared by the resume paths |

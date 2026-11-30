@@ -504,6 +504,16 @@ public class AfvSectorClaimer
         if (frequencySector == null)
             return;
 
+        // HF from a VHF position, or the other way: neither taken nor asked for, and the line goes back
+        // to Receive - see RadioRule. Checked before the request prompt below.
+        if (frequency.Transmit && !_tracker.IsMine(frequencySector) && !RadioRule.Allows(frequencySector, _tracker.Owned))
+        {
+            RadioRule.Report(frequencySector);
+            frequency.Transmit = false;
+            frequency.Receive = true;
+            return;
+        }
+
         // Transmitting on a sector another controller holds asks whether to request it - see
         // PromptToRequestHeldSector. Checked before anything touches MMI, and whether or not
         // something else (VatpacPlugin, on this same press) has already put it there. This

@@ -464,7 +464,9 @@ public class OzServerOwnershipTracker
         // Another plugin (VatpacPlugin, on the same transmit press) can still put an enroute or TMA
         // sector into a flow position's MMI. It is never claimed from there - see
         // PrimaryPosition.MayOwn.
-        && PrimaryPosition.MayOwn(sector, Network.Me?.Callsign);
+        && PrimaryPosition.MayOwn(sector, Network.Me?.Callsign)
+        // HF from a VHF position, or the other way, put on the scope by something else.
+        && RadioRule.Allows(sector, _owned);
 
     // An FMP is covering this sector with its controller's agreement. The login sector stays in
     // that controller's MMI, so without this every poll would claim it, be refused and - it being
@@ -601,7 +603,7 @@ public class OzServerOwnershipTracker
 
     // The other direction: a sector on the scope that OzServer does not record as this controller's
     // and the claim pass leaves alone, because a sector covering it is in MMI too (rule 2 of
-    // NeedsClaim). With the covering sector already owned no claim is coming, so it would sit on the
+    // NeedsClaim) or it is not one this controller may open (RadioRule). With the covering sector already owned no claim is coming, so it would sit on the
     // scope, shaded as held, for the rest of the session. BN-TSN_FSS on 1 Dec 2026: FLD released,
     // vatSys restarted, the resume rightly without FLD - and the logon grant put it on the scope.
     //
@@ -630,7 +632,7 @@ public class OzServerOwnershipTracker
         var unowned = target
             .Where(s => !_owned.Any(o => o.Equals(s))
                         && !string.Equals(s.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase)
-                        && target.Any(other => CoversAndOwned(other, s))
+                        && (target.Any(other => CoversAndOwned(other, s)) || !RadioRule.Allows(s, _owned))
                         && !NeedsClaim(s, target)
                         && !IsReliefCovered(s)
                         && !IsHeldForTransmitPrompt(s.Name)
@@ -905,6 +907,11 @@ public class OzServerOwnershipTracker
         // Every claim path comes through here, so this is the plugin's last check on a flow
         // position taking enroute or TMA airspace - see PrimaryPosition.MayOwn.
         if (!PrimaryPosition.MayOwn(sector, Network.Me?.Callsign))
+            return Array.Empty<string>();
+
+        // And on HF from a VHF position, or the other way. Not for a sector already held: taking back
+        // what was under it is not opening it.
+        if (!IsMine(sector) && !RadioRule.Allows(sector, _owned))
             return Array.Empty<string>();
 
         // Just after connecting, the exclusions below cannot see a controller vatSys has not

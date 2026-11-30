@@ -2125,6 +2125,19 @@ public class FdrSync
             dto.VerticalRate = (int)Math.Round(track.VerticalSpeed);
 
         dto.OnGround = track.OnGround;
+        dto.Surveillance = SurveillanceOf(track);
+    }
+
+    // Surface movement sensors are left out: they see aircraft on the ground only. vatSys has no ADS-C
+    // of its own (its ADSC track type and symbol are never used), so an aircraft out of radar range
+    // that it still has a track for is one it has on ADS-B. Null, leaving what was last sent, when
+    // nothing has it: the track is coasting.
+    static string? SurveillanceOf(RDP.RadarTrack track)
+    {
+        const RDP.RadarTypes radar = RDP.RadarTypes.PRI | RDP.RadarTypes.SSR_ModeC | RDP.RadarTypes.SSR_ModeS;
+        if ((track.RadarTypes & radar) != 0)
+            return "radar";
+        return track.RadarTypes.HasFlag(RDP.RadarTypes.ADSB) ? "ads" : null;
     }
 
     // Merges a newer update into the one already pending for the callsign: every non-null property

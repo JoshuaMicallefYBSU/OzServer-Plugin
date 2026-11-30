@@ -360,6 +360,10 @@ public class OzServerFdrUpdateDto
     // map shows an uncoupled FDR as a box (a flight plan track) rather than an aircraft symbol.
     [JsonProperty("coupled")] public bool? Coupled { get; set; }
 
+    // What sees the aircraft's track on the reporting client: "radar", or "ads" when there is no radar
+    // return and ADS alone has it (see FdrSync.SurveillanceOf). The website map draws the two apart.
+    [JsonProperty("surveillance")] public string? Surveillance { get; set; }
+
     // The route as vatSys parsed it (fdr.ParsedRoute): every waypoint with its position, so the
     // map can show where the aircraft is going rather than guess from the route string. Sent only
     // when it differs from what this session last sent for the callsign, and on the periodic
