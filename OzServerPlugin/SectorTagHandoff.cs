@@ -162,6 +162,7 @@ public class SectorTagHandoff
         _tracker = tracker;
         _fdrSync = fdrSync;
         _tracker.OwnershipChanged += (_, diff) => RunOnUiThread(() => OnOwnershipChanged(diff));
+        _tracker.SectorsLeavingMmi += sectors => KeepTagsOffLostSectors(sectors.Select(s => new SectorTransfer(s, null)).ToList());
         _confirmTimer = new System.Threading.Timer(_ => RunOnUiThread(ReassertConfirmations), null, ConfirmationInterval, ConfirmationInterval);
         _deferredHandoffTimer = new System.Threading.Timer(
             _ => RunOnUiThread(() =>
@@ -434,6 +435,8 @@ public class SectorTagHandoff
     //
     // Runs inside OzServerOwnershipTracker.ReconcileMmiWithOwned's OwnershipChanged, on the UI
     // thread, before that method removes the lost sectors from MMI.
+    // Also for sectors the tracker takes off the scope with no change of ownership
+    // (OzServerOwnershipTracker.DropUnownedCoveredFromMmi).
     void KeepTagsOffLostSectors(List<SectorTransfer> lost)
     {
         if (OzServerMode.Disabled || lost.Count == 0)

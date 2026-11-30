@@ -374,6 +374,7 @@ public class OzServerOwnershipTracker
                 RetryUnclaimedMmiSectors();
                 DropGivenAwayFromMmi();
                 RestoreOwnedToMmi();
+                DropUnownedCoveredFromMmi();
             });
         }, null, PollInterval, PollInterval);
 
@@ -451,7 +452,10 @@ public class OzServerOwnershipTracker
     // for the first two rules; the rest are holds described at their own definitions.
     bool NeedsClaim(SectorsVolumes.Sector sector, List<SectorsVolumes.Sector> target) =>
         !_owned.Any(o => o.Equals(sector))
-        && !target.Any(other => !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector)))
+        // Covered by another sector in MMI, whose claim takes it - unless that one is owned already,
+        // and so will not be claimed again, and the controller is transmitting on this one's own line.
+        && !target.Any(other => !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector))
+                                && !(CoversAndOwned(other, sector) && IsTransmittingOn(sector)))
         && !IsWithheld(sector.Name)
         && !IsReliefCovered(sector)
         && !IsHeldForTransmitPrompt(sector.Name)
@@ -594,6 +598,79 @@ public class OzServerOwnershipTracker
     public bool KeepsInVatsys(SectorsVolumes.Sector sector) =>
         !OzServerMode.Disabled && Network.IsConnected && IsRealAtc && _hasBaseline
         && !sector.IsDummy && _owned.Any(s => s.Equals(sector)) && !WasJustReleased(sector.Name);
+
+    // The other direction: a sector on the scope that OzServer does not record as this controller's
+    // and the claim pass leaves alone, because a sector covering it is in MMI too (rule 2 of
+    // NeedsClaim). With the covering sector already owned no claim is coming, so it would sit on the
+    // scope, shaded as held, for the rest of the session. BN-TSN_FSS on 1 Dec 2026: FLD released,
+    // vatSys restarted, the resume rightly without FLD - and the logon grant put it on the scope.
+    //
+    // Only once it has been so for UnownedWindow: a change still making its way through looks the
+    // same for a moment.
+    static readonly TimeSpan UnownedWindow = TimeSpan.FromSeconds(10);
+    // UI thread only.
+    readonly Dictionary<string, DateTime> _unownedSince = new(StringComparer.OrdinalIgnoreCase);
+
+    // Raised before sectors are taken out of MMI here, for SectorTagHandoff to keep their tags.
+    public event Action<IReadOnlyList<SectorsVolumes.Sector>>? SectorsLeavingMmi;
+
+    void DropUnownedCoveredFromMmi()
+    {
+        if (OzServerMode.Disabled)
+            return;
+
+        if (!CanSync || !IsRealAtc || !_hasBaseline || _awaitingLogonGrant || _awaitingResume)
+        {
+            _unownedSince.Clear();
+            return;
+        }
+
+        var target = MMI.SectorsControlled.Where(s => !s.IsDummy).ToList();
+        var now = DateTime.UtcNow;
+        var unowned = target
+            .Where(s => !_owned.Any(o => o.Equals(s))
+                        && !string.Equals(s.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase)
+                        && target.Any(other => CoversAndOwned(other, s))
+                        && !NeedsClaim(s, target)
+                        && !IsReliefCovered(s)
+                        && !IsHeldForTransmitPrompt(s.Name)
+                        && !IsBeingLost(s))
+            .ToList();
+
+        foreach (var gone in _unownedSince.Keys.Where(name => !unowned.Any(s => s.Name == name)).ToList())
+            _unownedSince.Remove(gone);
+        foreach (var sector in unowned)
+        {
+            if (!_unownedSince.ContainsKey(sector.Name))
+                _unownedSince[sector.Name] = now;
+        }
+
+        var drop = unowned.Where(s => now - _unownedSince[s.Name] >= UnownedWindow).ToList();
+        if (drop.Count == 0)
+            return;
+
+        foreach (var sector in drop)
+            _unownedSince.Remove(sector.Name);
+
+        SectorsLeavingMmi?.Invoke(drop);
+        MMI.SetControlledSectors(target.Where(s => !drop.Any(d => d.Equals(s))).ToList());
+
+        ActionLog.Log("Ownership",
+            $"Took off the scope: {string.Join(", ", drop.Select(s => s.Name))} - not owned on OzServer",
+            new
+            {
+                action = "drop_unowned_from_mmi",
+                sectors = drop.Select(s => s.Name).ToArray(),
+                own_callsign = Network.Me?.Callsign
+            });
+    }
+
+    bool CoversAndOwned(SectorsVolumes.Sector other, SectorsVolumes.Sector sector) =>
+        !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector)) && _owned.Any(o => o.Equals(other));
+
+    // The controller is transmitting on this sector's own line.
+    static bool IsTransmittingOn(SectorsVolumes.Sector sector) =>
+        Audio.VSCSFrequencies.Any(f => f.Transmit && string.Equals(f.Name, sector.Callsign, StringComparison.OrdinalIgnoreCase));
 
     // Names this client has just asked the backend to release, excused from RestoreOwnedToMmi
     // until the window passes. Marked before the call goes out so the whole round trip is covered.

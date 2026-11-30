@@ -201,6 +201,26 @@ static class VscsLines
     // vatSys with its tags on every VSCS change, so the line is removed as before.
     static bool KeepsOwnLine(SectorsVolumes.Sector subSector) => PrimaryPosition.IsTmaSector(subSector);
 
+    // HF frequencies cannot be cross-coupled, but vatSys couples every line that is transmitting
+    // (AFV.UpdateTransceivers) whether it is HF or not. So an HF line is never added or put on
+    // Transmit here, and no other line is put on Transmit while one is: BN-TSN_FSS gained FLD, and
+    // its HF frequency was added and coupled to their own. Which HF line to talk on is the
+    // controller's choice.
+    //
+    // vatSys knows a line is HF once it is loaded. Before that, a flight service station (_FSS) is
+    // taken to be: the dataset's frequencies for them are the VHF aliases.
+    public static bool IsHf(SectorsVolumes.Sector sector)
+    {
+        var line = Audio.VSCSFrequencies.FirstOrDefault(f => string.Equals(f.Name, sector.Callsign, StringComparison.OrdinalIgnoreCase));
+        return line != null
+            ? line.IsHF
+            : sector.Callsign?.EndsWith("_FSS", StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    // An HF line, other than this one, is transmitting.
+    public static bool TransmittingOnHf(string? exceptStation) =>
+        Audio.VSCSFrequencies.Any(f => f.IsHF && f.Transmit && !string.Equals(f.Name, exceptStation, StringComparison.OrdinalIgnoreCase));
+
     public static void TransmitOn(SectorsVolumes.Sector sector, string reason)
     {
         if (OzServerMode.Disabled || !Network.IsConnected || NetworkIdentity.IsObserver)
@@ -214,6 +234,18 @@ static class VscsLines
         // when the position is gained.
         if (string.Equals(station, Network.Callsign, StringComparison.OrdinalIgnoreCase))
             return;
+
+        if (IsHf(sector))
+        {
+            ActionLog.Log("Primary", $"Left {sector.Name}'s VSCS line alone - {reason}, but HF is never cross-coupled", new
+            {
+                action = "vscs_transmit_skipped_hf",
+                sector = sector.Name,
+                station,
+                reason
+            });
+            return;
+        }
 
         var lines = Audio.VSCSFrequencies;
         var line = lines.FirstOrDefault(f => string.Equals(f.Name, station, StringComparison.OrdinalIgnoreCase));
@@ -356,8 +388,30 @@ static class VscsLines
             if (sector == null || _tracker?.IsMine(sector) != true)
                 continue;
 
+            // HF after all, though its station did not look like it: taken back off the panel.
+            if (line.IsHF)
+            {
+                if (!line.Transmit && !line.Receive)
+                    RemoveLine(line);
+                continue;
+            }
+
             if (line.Transmit && line.Receive)
                 continue;
+
+            // On Receive only while an HF line is transmitting: on Transmit it would be coupled to it.
+            if (TransmittingOnHf(station))
+            {
+                line.Receive = true;
+                ActionLog.Log("Primary", $"Put receive on {pending.SectorName} - {pending.Reason}; not transmit, which would couple it to HF", new
+                {
+                    action = "vscs_receive_gained_position_hf",
+                    sector = pending.SectorName,
+                    station,
+                    reason = pending.Reason
+                });
+                continue;
+            }
 
             // Both flags, in the order vatSys's own Transmit button writes them (VSCSControlDX,
             // VSCS_Button_Freq_Trans): AFV only builds transceivers for lines with Receive on.

@@ -350,7 +350,9 @@ public class AfvSectorClaimer
             if (frequency == null)
             {
                 var awaited = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == name);
-                if (awaited != null && _tracker.IsMine(awaited))
+                if (awaited != null && VscsLines.IsHf(awaited) && name != Network.Callsign)
+                    _transmitToRestore.Remove(name); // never added - see VscsLines.IsHf
+                else if (awaited != null && _tracker.IsMine(awaited))
                     VscsLines.TransmitOn(awaited, "transmitting before the reconnect");
                 continue;
             }
@@ -371,6 +373,16 @@ public class AfvSectorClaimer
             // stays in the set for the next pass.
             if (sector == null || !_tracker.IsMine(sector))
                 continue;
+
+            // Nothing is coupled to HF by putting it back: whichever is on first stays alone.
+            if (VscsLines.TransmittingOnHf(name)
+                || (frequency.IsHF && Audio.VSCSFrequencies.Any(f => f.Transmit && f.Name != name)))
+            {
+                _transmitToRestore.Remove(name);
+                ActionLog.Log("Primary", $"Did not put back transmit on {sector.Name} - HF is never cross-coupled",
+                    new { action = "vscs_transmit_not_restored_hf", sector = sector.Name, line = name });
+                continue;
+            }
 
             // Both flags, in the order vatSys's own Transmit button writes them (VSCSControlDX,
             // VSCS_Button_Freq_Trans). AFV only builds transceivers for lines with Receive on
@@ -512,6 +524,16 @@ public class AfvSectorClaimer
         var idle = !frequency.Transmit && !frequency.Receive;
         if (!frequency.Transmit && !idle)
             return;
+
+        // An HF line going quiet gives nothing up. HF cannot be coupled, so a controller with several
+        // HF sectors talks on one frequency at a time, and has to leave each to use another.
+        if (idle && frequency.IsHF)
+        {
+            if (_tracker.IsMine(frequencySector))
+                ActionLog.Log("Primary", $"VSCS line for {frequencySector.Name} went idle - kept, it is HF",
+                    new { action = "vscs_quiet_line_kept_hf", sector = frequencySector.Name, own_callsign = myCallsign });
+            return;
+        }
 
         // Without vatSys's placeholder for a missing login sector (MMI.SetControlledSectors adds
         // one, carrying the login callsign). Matched as the sector itself, it made a Transmit press

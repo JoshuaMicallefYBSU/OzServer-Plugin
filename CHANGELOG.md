@@ -6,6 +6,20 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Fixed
+
+- **HF frequencies are never cross-coupled.** Gaining a sector worked on HF (Brisbane Radio) added
+  its frequency to the VSCS panel and put it on Transmit, coupled to the one you were on. HF lines
+  are no longer added or switched on for you, nor is any other line put on Transmit while you are
+  transmitting on HF: it goes on Receive.
+
+- **Leaving an HF frequency no longer releases its sector.** HF is worked one frequency at a time, so
+  switching from one to another gave the first sector up. Release HF sectors in the Sectors window.
+
+- **A sector could be shaded as yours without being yours.** One you had released from your
+  position's group came back onto the scope when you reconnected, though OzServer did not record it
+  as yours. It is now taken off again, and transmitting on its frequency claims it.
+
 ## [0.3.7] - 2026-12-01
 
 ### Fixed
