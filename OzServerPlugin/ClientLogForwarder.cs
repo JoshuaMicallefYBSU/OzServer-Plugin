@@ -69,7 +69,7 @@ public class ClientLogForwarder
         {
             _queued.Add(new OzServerClientLogLineDto
             {
-                At = DateTimeOffset.UtcNow,
+                At = ServerClock.UtcNow,
                 Category = category,
                 Message = message,
                 PluginVersion = PluginVersion,

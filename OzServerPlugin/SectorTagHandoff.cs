@@ -264,9 +264,10 @@ public class SectorTagHandoff
     // left. The aircraft are dropped to nobody, with no handoff. OzServer still has this controller
     // owning the airspace and puts the sectors back, but the tracking is gone.
     //
-    // vatSys cannot be stopped from removing the sectors, but the removal can be made to miss the
-    // aircraft: a tag pointed at this session's own login sector (OwnAnchor) is not in the set that
-    // leaves, so it stays tracked and under this controller's jurisdiction until it is handed over
+    // ArrivalSectorGuard stops that removal for sectors held on OzServer. This is the fallback for a
+    // vatSys it cannot be applied to: the removal can be made to miss the aircraft, because a tag
+    // pointed at this session's own login sector (OwnAnchor) is not in the set that leaves, so it
+    // stays tracked and under this controller's jurisdiction until it is handed over
     // properly.
     //
     // Runs synchronously on whatever thread raised OnlineATCChanged rather than on the UI thread,

@@ -6,6 +6,29 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your sectors stay on the scope when their own controller logs on.** vatSys took a sector you
+  held off you the moment the controller it belongs to connected, and OzServer put it back a
+  moment later. vatSys no longer does this for sectors you hold on OzServer: they stay yours until
+  they are requested and you accept, or until you release them.
+
+- **Aircraft in airspace worked without the plugin are reported steadily.** Inside a sector held by
+  a controller without the plugin, every client waited for that controller to report, then several
+  took the aircraft over and stopped again in turn, leaving positions up to 40 seconds old. They
+  are now left out of that choice, so one client reports each aircraft throughout.
+
+- **A tag held for a disconnected pilot is kept on OzServer.** It could be cleared from the record
+  within seconds of the pilot dropping out, though it was being held for you to take back.
+
+- **The five-minute hold for a disconnected pilot is five minutes.** The tag was reported as
+  dropped whenever vatSys next updated the flight, as much as ten minutes on, and one tag's hold
+  could extend another's.
+
+- **A PC clock that is out no longer matters to OzServer.** The plugin works out how far this PC's
+  clock is from the server's and allows for it when deciding whether an aircraft's record is out of
+  date. A clock more than ten seconds out is shown once in the Errors window.
+
 ## [0.3.6] - 2026-11-30
 
 ### Changed

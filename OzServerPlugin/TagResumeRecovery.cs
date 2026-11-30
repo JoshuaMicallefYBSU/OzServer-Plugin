@@ -61,6 +61,7 @@ public class TagResumeRecovery
             {
                 _pending.Clear();
                 _retakeSector.Clear();
+                _retakeUntil.Clear();
                 // Labels read for the session that ended, possibly from another server.
                 _labelState.Clear();
             }
@@ -91,6 +92,7 @@ public class TagResumeRecovery
         {
             _pending.Clear();
             _retakeSector.Clear();
+            _retakeUntil.Clear();
             _labelState.Clear();
             _labelStateRead = wanted.Count == 0;
             foreach (var callsign in wanted)
@@ -123,6 +125,9 @@ public class TagResumeRecovery
     // Not attempted here: this runs inside vatSys's FDR update, and what the tag needs - the sector
     // back in MMI, the pilot back online - is usually not there yet.
     readonly Dictionary<string, string?> _retakeSector = new(StringComparer.OrdinalIgnoreCase);
+    // When each retake is given up. Its own limit, not _deadline: one tag's wait extended every
+    // other's, so a tag already reported as dropped was still taken back (UAE5CL, 30 Nov 2026).
+    readonly Dictionary<string, DateTime> _retakeUntil = new(StringComparer.OrdinalIgnoreCase);
 
     public void Retake(FdrSync.LostTag lost)
     {
@@ -133,9 +138,7 @@ public class TagResumeRecovery
         {
             _pending[lost.Callsign] = lost.Reason;
             _retakeSector[lost.Callsign] = lost.SectorName;
-            var until = DateTime.UtcNow + lost.Window;
-            if (_deadline < until)
-                _deadline = until;
+            _retakeUntil[lost.Callsign] = DateTime.UtcNow + lost.Window;
         }
 
         // Its label as OzServer last had it - nothing has been pushed for the tag since it was lost.
@@ -243,6 +246,7 @@ public class TagResumeRecovery
             {
                 _pending.Clear();
                 _retakeSector.Clear();
+                _retakeUntil.Clear();
             }
             return;
         }
@@ -381,7 +385,8 @@ public class TagResumeRecovery
             }
         }
 
-        var expired = DateTime.UtcNow >= deadline;
+        var now = DateTime.UtcNow;
+        Dictionary<string, string> outOfTime;
         bool logWait;
         lock (_gate)
         {
@@ -390,12 +395,17 @@ public class TagResumeRecovery
             foreach (var callsign in wanted.Where(c => !waiting.ContainsKey(c)))
                 _pending.Remove(callsign);
 
+            // A retake has its own time limit (_retakeUntil); everything else shares the resume's.
+            outOfTime = waiting
+                .Where(entry => now >= (_retakeUntil.TryGetValue(entry.Key, out var until) ? until : deadline))
+                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+
             foreach (var entry in waiting)
             {
                 if (!_pending.ContainsKey(entry.Key))
                     continue;
 
-                if (expired)
+                if (outOfTime.ContainsKey(entry.Key))
                     _pending.Remove(entry.Key);
                 else
                     _pending[entry.Key] = entry.Value;
@@ -403,9 +413,12 @@ public class TagResumeRecovery
 
             // A retake settled (taken, abandoned or expired) is no longer one.
             foreach (var callsign in _retakeSector.Keys.Where(c => !_pending.ContainsKey(c)).ToList())
+            {
                 _retakeSector.Remove(callsign);
+                _retakeUntil.Remove(callsign);
+            }
 
-            logWait = !expired && waiting.Count > 0 && !_waitLogged;
+            logWait = waiting.Count > outOfTime.Count && !_waitLogged;
             if (logWait)
                 _waitLogged = true;
         }
@@ -422,8 +435,8 @@ public class TagResumeRecovery
 
         // With the reason each one failed: the aircraft never appeared, was outside this
         // controller's sectors, or was in a state that could not be taken.
-        if (expired && waiting.Count > 0)
-            ActionLog.Log("Tag", $"Could not restore after {RetryWindow.TotalSeconds:0}s: {Describe(waiting)}");
+        if (outOfTime.Count > 0)
+            ActionLog.Log("Tag", $"Could not restore in time: {Describe(outOfTime)}");
     }
 
     static string Describe(Dictionary<string, string> waiting) =>

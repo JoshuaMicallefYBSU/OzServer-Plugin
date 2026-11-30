@@ -563,8 +563,8 @@ public class OzServerOwnershipTracker
             // A release this client has just sent: Owned still lists the sector until the release's
             // refresh lands, and putting it back meanwhile would undo the removal on screen.
             .Where(owned => !WasJustReleased(owned.Name))
-            // Including one vatSys took off because its own controller has come online: vatSys does
-            // that once, as it validates them (Network.VATSIM_ClientQueryResponseReceived), but the
+            // Including one vatSys took off because its own controller has come online (normally
+            // stopped - see ArrivalSectorGuard): vatSys does that once, as it validates them (Network.VATSIM_ClientQueryResponseReceived), but the
             // sector stays this controller's until they request it and it is accepted. Left out, its
             // infill vanished from ML-HYD_CTR's scope the moment ML-ASP_CTR connected, while HYD
             // still held ASP. A sector being relinquished to a controller already online is excused
@@ -588,6 +588,12 @@ public class OzServerOwnershipTracker
                 own_callsign = Network.Me?.Callsign
             });
     }
+
+    // Whether RestoreOwnedToMmi would put this sector back were it taken out of MMI: held on
+    // OzServer, and not just released. Read by ArrivalSectorGuard, on any thread.
+    public bool KeepsInVatsys(SectorsVolumes.Sector sector) =>
+        !OzServerMode.Disabled && Network.IsConnected && IsRealAtc && _hasBaseline
+        && !sector.IsDummy && _owned.Any(s => s.Equals(sector)) && !WasJustReleased(sector.Name);
 
     // Names this client has just asked the backend to release, excused from RestoreOwnedToMmi
     // until the window passes. Marked before the call goes out so the whole round trip is covered.

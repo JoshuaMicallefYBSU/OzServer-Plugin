@@ -582,7 +582,7 @@ public class OzServerApiClient
         // dead Sectors window and nothing in the error log. The timer-driven callers refuse to
         // stack up by themselves, so this only bounds how long one request can hang, with
         // headroom for a large FDR batch on a slow connection.
-        var client = new HttpClient { Timeout = RequestTimeout };
+        var client = new HttpClient(ServerClock.Reading(new HttpClientHandler())) { Timeout = RequestTimeout };
         // Error bodies are parsed as JSON ({"message": "..."} - see ParseError), so JSON is asked
         // for explicitly.
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));

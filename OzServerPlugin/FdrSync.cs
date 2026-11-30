@@ -329,13 +329,16 @@ public class FdrSync
     // A held tag: nothing is pushed for it until it is tracked again or its hold runs out (HoldLostTag).
     sealed class Held
     {
-        public Held(DateTime lostAt, TimeSpan limit, string kind)
+        public Held(FDP2.FDR fdr, DateTime lostAt, TimeSpan limit, string kind)
         {
+            Fdr = fdr;
             LostAt = lostAt;
             Limit = limit;
             Kind = kind;
         }
 
+        // The flight plan it was lost from, for when vatSys no longer lists one - see ExpireHolds.
+        public FDP2.FDR Fdr { get; }
         public DateTime LostAt { get; }
         public TimeSpan Limit { get; }
         // The action prefix its outcome is logged under.
@@ -364,8 +367,7 @@ public class FdrSync
         if (IsPilotOnline(fdr.Callsign))
             return false;
 
-        lock (_resumeGate)
-            _held[fdr.Callsign] = new Held(DateTime.UtcNow, PilotReconnectHold, "pilot_disconnected");
+        Hold(fdr, PilotReconnectHold, "pilot_disconnected");
 
         ActionLog.Log(TagLossCategory,
             $"{fdr.Callsign}'s pilot disconnected while it was tracked - not reported as dropped, taking it back if they reconnect within {PilotReconnectHold.TotalMinutes:0} min",
@@ -444,8 +446,9 @@ public class FdrSync
 
             // Once per resume - see ResumedTagGrace.
             _resumedTags.Remove(fdr.Callsign);
-            _held[fdr.Callsign] = new Held(now, ResumedTagHold, "resumed_tag_lost");
         }
+
+        Hold(fdr, ResumedTagHold, "resumed_tag_lost");
 
         var where = DescribeSector(fdr);
         ActionLog.Log(TagLossCategory, $"{fdr.Callsign} lost {(now - restoredAt).TotalSeconds:0.0}s after being restored on reconnect - not reported as dropped, taking it back", new
@@ -462,6 +465,58 @@ public class FdrSync
 
         TagLost?.Invoke(new LostTag(fdr.Callsign, sector, ResumedTagHold, "lost again after its restore"));
         return true;
+    }
+
+    void Hold(FDP2.FDR fdr, TimeSpan limit, string kind)
+    {
+        lock (_resumeGate)
+            _held[fdr.Callsign] = new Held(fdr, DateTime.UtcNow, limit, kind);
+
+        // An untracked update queued between vatSys letting the tag go and this would clear it on
+        // the server, which is what the hold is there to prevent.
+        lock (_lock)
+        {
+            if (_pending.TryGetValue(fdr.Callsign, out var queued) && queued.ControllingCid == null)
+                _pending.Remove(fdr.Callsign);
+        }
+    }
+
+    bool IsHeld(string callsign)
+    {
+        lock (_resumeGate)
+            return _held.ContainsKey(callsign);
+    }
+
+    // Settles held tags on the flush timer. HoldLostTag otherwise runs only when vatSys updates the
+    // flight, and one whose pilot has gone raises nothing until vatSys cancels it: all ten holds that
+    // ran out on 30 Nov 2026 were reported between 341 and 600 seconds rather than at 300.
+    void ExpireHolds()
+    {
+        List<KeyValuePair<string, Held>> held;
+        lock (_resumeGate)
+        {
+            if (_held.Count == 0)
+                return;
+            held = _held.ToList();
+        }
+
+        foreach (var entry in held)
+        {
+            try
+            {
+                // The flight plan vatSys has now, if the pilot's return made a new one.
+                HoldLostTag(FDP2.GetFDRs.ToList().FirstOrDefault(f => string.Equals(f.Callsign, entry.Key, StringComparison.OrdinalIgnoreCase))
+                            ?? entry.Value.Fdr);
+            }
+            catch (InvalidOperationException)
+            {
+                return; // modified mid-copy; the next flush looks again
+            }
+            catch (Exception ex)
+            {
+                ErrorThrottle.Report("fdr-hold", $"Couldn't check {entry.Key}'s hold: {ex.Message}", ex);
+            }
+        }
     }
 
     // True while a held tag (see HoldForPilotReconnect and SuppressDropAfterResume) is held back:
@@ -652,6 +707,13 @@ public class FdrSync
         if (fdr.IsTrackedByMe)
             return fdr.ESTed;
 
+        // Held for its controller to take back (HoldLostTag), or lost a moment ago with the FDR
+        // update that says why still to come (Unsettled). An untracked push from either would clear
+        // the tag on the server. Here rather than at each caller, so that the sweeps are covered as
+        // well: held tags were being cleared by them.
+        if (!string.IsNullOrEmpty(fdr.Callsign) && (IsHeld(fdr.Callsign) || Unsettled(fdr)))
+            return false;
+
         // Tracked by another OzServer controller: theirs to report. One tracked by a controller who
         // is not on OzServer is treated as untracked below - see TrackedOutsideOzServer.
         if (fdr.IsTracked && !TrackedOutsideOzServer(fdr))
@@ -687,6 +749,17 @@ public class FdrSync
             return false;
 
         return ResponsibleSectorForUntracked(fdr, out _);
+    }
+
+    // A tag this session was tracking that nobody tracks now, which OnFdrUpdate has yet to look at:
+    // only it can tell a drop from a pilot's disconnect or a cancel. A radar update that gets there
+    // first waits for it, and SweepAuthorityFdrs sees that it is looked at.
+    bool Unsettled(FDP2.FDR fdr)
+    {
+        if (fdr.IsTracked)
+            return false;
+        lock (_trackedHere)
+            return _trackedHere.Contains(fdr.Callsign);
     }
 
     // Landings seen on radar, reported to OzServer as completed.
@@ -778,7 +851,7 @@ public class FdrSync
         // Tracked by another OzServer controller: their client reports it.
         if (fdr.IsTracked && !fdr.IsTrackedByMe && !TrackedOutsideOzServer(fdr))
             return;
-        if (!fdr.IsTrackedByMe && _tracker.Owned.Count == 0)
+        if (!fdr.IsTrackedByMe && (_tracker.Owned.Count == 0 || IsHeld(fdr.Callsign) || Unsettled(fdr)))
             return;
         if (Airspace2.GetAirport(fdr.DesAirport) is not { LatLong: { } destination } airport)
             return;
@@ -896,6 +969,11 @@ public class FdrSync
     //  2. otherwise whoever holds the held sector nearest to it (ties broken by sector name, so
     //     every client picks the same one).
     //
+    // A controller without the plugin (External) is never a candidate: their sectors are listed, but
+    // they report nothing. While they were, every client deferred to them, then took the aircraft over
+    // and stopped again by turns - 2,481 of the 6,420 lines logged on the evening of 30 Nov 2026, most
+    // of them around SY_APP's SAN.
+    //
     // This session sees the aircraft when it has a live radar track for it. Another controller is
     // taken to see it when vatSys lists them online and it is within the Range of their Position -
     // their main vis centre only, so an error leaves two clients reporting (the server merges
@@ -931,7 +1009,8 @@ public class FdrSync
 
         var mine = _tracker.Owned.Where(s => !s.IsDummy).ToList();
         var othersHeld = SectorsVolumes.Sectors
-            .Where(s => !s.IsDummy && others.TryGetValue(s.Name, out var owner) && owner.Cid != myCid && online(owner.Callsign))
+            .Where(s => !s.IsDummy && others.TryGetValue(s.Name, out var owner) && !owner.External
+                        && owner.Cid != myCid && online(owner.Callsign))
             .ToList();
         bool online(string callsign) => onlineAtc.ContainsKey(callsign);
 
@@ -1008,8 +1087,8 @@ public class FdrSync
         else if (alreadyStandingIn && !string.IsNullOrEmpty(entry.AuthoritySector)
                  && mine.Any(s => string.Equals(s.Name, entry.AuthoritySector, StringComparison.OrdinalIgnoreCase)))
             reason = "still reporting it";
-        else if (entry.LastSeenAt == null || DateTimeOffset.UtcNow - entry.LastSeenAt.Value > StaleAfter)
-            reason = $"not updated for {(entry.LastSeenAt == null ? "ever" : $"{(DateTimeOffset.UtcNow - entry.LastSeenAt.Value).TotalSeconds:0}s")}";
+        else if (entry.LastSeenAt == null || ServerClock.UtcNow - entry.LastSeenAt.Value > StaleAfter)
+            reason = $"not updated for {(entry.LastSeenAt == null ? "ever" : $"{(ServerClock.UtcNow - entry.LastSeenAt.Value).TotalSeconds:0}s")}";
         else
         {
             StoppedStandingIn(fdr.Callsign);
@@ -1130,7 +1209,12 @@ public class FdrSync
         {
             try
             {
-                if (!string.IsNullOrEmpty(fdr.Callsign) && ShouldPush(fdr))
+                if (string.IsNullOrEmpty(fdr.Callsign))
+                    continue;
+
+                if (Unsettled(fdr))
+                    OnFdrUpdate(fdr);
+                else if (ShouldPush(fdr))
                     Merge(BuildFdrDto(fdr, forceRoute: true));
             }
             catch (Exception ex)
@@ -1348,6 +1432,8 @@ public class FdrSync
 
         try
         {
+            ExpireHolds();
+
             if (++_flushCount % SweepEvery == 0)
                 SweepAuthorityFdrs();
             else if (_flushCount % FloatingEvery == 0)

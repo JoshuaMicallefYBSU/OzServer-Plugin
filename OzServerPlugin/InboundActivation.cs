@@ -238,7 +238,7 @@ public class InboundActivation
     // OzServer has it activated, recently: FdrResumeActivation brings it in with that record's code.
     static bool ActivatedOnServer(string callsign) =>
         ServerFdrSnapshot.TryGet(callsign, out var entry)
-        && entry.LastSeenAt is { } seen && seen >= DateTimeOffset.UtcNow - MaxRecordAge
+        && entry.LastSeenAt is { } seen && seen >= ServerClock.UtcNow - MaxRecordAge
         && Enum.TryParse<FDP2.FDR.FDRStates>(entry.State, out var state)
         && state > FDP2.FDR.FDRStates.STATE_PREACTIVE;
 

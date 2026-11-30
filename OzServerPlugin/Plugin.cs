@@ -137,6 +137,8 @@ public class Plugin : IPlugin
         // change this plugin makes to the list.
         MmiSectorWatch.Install();
         _ownershipTracker = new OzServerOwnershipTracker();
+        // vatSys no longer takes sectors held on OzServer off the scope as their controllers log on.
+        ArrivalSectorGuard.Initialise(_ownershipTracker);
         // As early as possible: its VSCSFrequenciesChanged handler has to run before VatpacPlugin's.
         VscsLines.Initialise(_ownershipTracker);
         // VatpacPlugin's own sector handling is switched off, wherever it is in the load order.

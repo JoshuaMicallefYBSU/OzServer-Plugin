@@ -142,7 +142,7 @@ public class FdrResumeActivation
                 return;
 
             var myCid = NetworkIdentity.Current?.Cid;
-            var cutoff = DateTimeOffset.UtcNow - MaxRecordAge;
+            var cutoff = ServerClock.UtcNow - MaxRecordAge;
 
             var local = new Dictionary<string, FDP2.FDR>(StringComparer.OrdinalIgnoreCase);
             try
@@ -222,7 +222,7 @@ public class FdrResumeActivation
 
             var records = await _api.GetAllFlightsAsync();
             var myCid = NetworkIdentity.Current?.Cid;
-            var cutoff = DateTimeOffset.UtcNow - MaxRecordAge;
+            var cutoff = ServerClock.UtcNow - MaxRecordAge;
 
             var wanted = records.Where(r =>
                     !string.IsNullOrEmpty(r.Callsign)
