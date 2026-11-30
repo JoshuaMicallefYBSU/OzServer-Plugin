@@ -6,7 +6,20 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-01
+
 ### Fixed
+
+- **Handoffs accepted quickly are no longer refused.** An offer reached OzServer up to five seconds
+  after it was made, so a receiver who accepted sooner was refused, and their updates with it. An
+  offer, and its withdrawal, is now sent at once.
+
+- **A refused update is no longer taken as sent.** The plugin did not read OzServer's answer, so a
+  cleared level, scratchpad or route it had refused was not sent again for up to a minute. It now
+  goes again with the next update, and within two seconds while you are tracking the tag.
+
+- **Late updates for tags you have handed over are not sent.** Updates queued before the other
+  controller accepted went out afterwards under your name, and were refused.
 
 - **Your sectors stay on the scope when their own controller logs on.** vatSys took a sector you
   held off you the moment the controller it belongs to connected, and OzServer put it back a
