@@ -84,6 +84,9 @@ public class FdrSync
                 // A new session resends every route and every tag's label state.
                 _sentRouteKeys.Clear();
                 _labelStateKeys.Clear();
+                _offering.Clear();
+                _offerDelivered.Clear();
+                _refusedRetry.Clear();
             }
             // And adopts every tag's label from the record again when next tracked.
             LabelAdopted.Clear();
@@ -134,10 +137,15 @@ public class FdrSync
         if (ReportDrop(fdr))
             return;
 
+        var offerChanged = OfferChanged(fdr);
+
         if (!ShouldPush(fdr))
             return;
 
         Merge(BuildFdrDto(fdr, forceRoute: false));
+
+        if (offerChanged)
+            FlushNow();
     }
 
     static readonly TimeSpan RadarEvery = TimeSpan.FromSeconds(2);
@@ -630,7 +638,7 @@ public class FdrSync
         // UI thread, and a flush started there ran its sweeps, its label scan and the batch's
         // serialisation on it - and, awaiting without ConfigureAwait(false), came back to it for
         // everything after each request as well.
-        _ = Task.Run(FlushAsync);
+        FlushNow();
     }
 
     public void OnRadarTrackUpdate(RDP.RadarTrack track)
@@ -1413,6 +1421,157 @@ public class FdrSync
         }
     }
 
+    static bool IsHandoverState(string? state) =>
+        state is nameof(FDP2.FDR.FDRStates.STATE_HANDOVER) or nameof(FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST);
+
+    // Tags this controller is offering to another. Guarded by _lock.
+    readonly HashSet<string> _offering = new(StringComparer.OrdinalIgnoreCase);
+    // Those whose offer the server has taken. Guarded by _lock.
+    readonly HashSet<string> _offerDelivered = new(StringComparer.OrdinalIgnoreCase);
+
+    // True when a tag of this controller's has just been offered to another, or its offer withdrawn.
+    // Either is sent at once. The server takes a receiver's acceptance only once it knows of the
+    // offer, and left to the flush timer that could be five seconds after they had accepted: six
+    // acceptances were refused that way on 30 Nov 2026.
+    bool OfferChanged(FDP2.FDR fdr)
+    {
+        var offering = fdr.IsTrackedByMe && IsHandoverState(fdr.State.ToString());
+        lock (_lock)
+        {
+            if (!offering)
+                return _offering.Remove(fdr.Callsign) && fdr.IsTrackedByMe;
+            if (!_offering.Add(fdr.Callsign))
+                return false;
+            // A new offer: the server has had only earlier ones.
+            _offerDelivered.Remove(fdr.Callsign);
+            return true;
+        }
+    }
+
+    // Takes out of a batch the updates naming this controller for a tag somebody else now tracks:
+    // queued before it was accepted, and refused by the server if sent. An offer the server has not
+    // had yet still goes - without it the acceptance would be refused instead.
+    List<OzServerFdrUpdateDto> WithoutSuperseded(List<OzServerFdrUpdateDto> batch)
+    {
+        var someoneElses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var fdr in FDP2.GetFDRs)
+            {
+                if (!string.IsNullOrEmpty(fdr.Callsign) && fdr.IsTracked && !fdr.IsTrackedByMe)
+                    someoneElses.Add(fdr.Callsign);
+            }
+        }
+        catch (Exception)
+        {
+            return batch; // modified mid-read: the server sorts it out, as it always has
+        }
+
+        lock (_lock)
+        {
+            return batch.Where(dto =>
+            {
+                if (dto.ControllingCid == null || !someoneElses.Contains(dto.Callsign)
+                    || (IsHandoverState(dto.State) && !_offerDelivered.Contains(dto.Callsign)))
+                    return true;
+
+                // Its route was noted as sent when it was queued.
+                _sentRouteKeys.Remove(dto.Callsign);
+                return false;
+            }).ToList();
+        }
+    }
+
+    // Acts on the server's answer to each update. A refused one changed nothing there, so its label
+    // and route are no longer counted as sent, and go again with the next update. While this
+    // controller still tracks the tag that is asked for directly, once, after long enough for the
+    // other controller's side of a handoff to have arrived.
+    static readonly TimeSpan RefusedRetryDelay = TimeSpan.FromSeconds(1.5);
+    static readonly TimeSpan RefusedRetryEvery = TimeSpan.FromSeconds(30);
+    // When each flight was last sent again after a refusal. Guarded by _lock.
+    readonly Dictionary<string, DateTime> _refusedRetry = new(StringComparer.OrdinalIgnoreCase);
+
+    void HandleResults(IReadOnlyList<OzServerFdrResultDto> results, IEnumerable<OzServerFdrUpdateDto> sent, int session)
+    {
+        var retry = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_lock)
+        {
+            if (session != _session)
+                return;
+
+            var bySent = new Dictionary<string, OzServerFdrUpdateDto>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dto in sent)
+                bySent[dto.Callsign] = dto;
+
+            var now = DateTime.UtcNow;
+            foreach (var result in results)
+            {
+                if (string.IsNullOrEmpty(result.Callsign) || !bySent.TryGetValue(result.Callsign, out var dto))
+                    continue;
+
+                if (result.Updated)
+                {
+                    if (dto.ControllingCid != null && IsHandoverState(dto.State))
+                        _offerDelivered.Add(dto.Callsign);
+                    else if (dto.State != null)
+                        _offerDelivered.Remove(dto.Callsign);
+                    continue;
+                }
+
+                _sentRouteKeys.Remove(dto.Callsign);
+                _labelStateKeys.Remove(dto.Callsign);
+
+                if (dto.ControllingCid != null
+                    && (!_refusedRetry.TryGetValue(dto.Callsign, out var last) || now - last > RefusedRetryEvery))
+                {
+                    _refusedRetry[dto.Callsign] = now;
+                    retry.Add(dto.Callsign);
+                }
+            }
+
+            foreach (var old in _refusedRetry.Where(entry => now - entry.Value > RefusedRetryEvery).Select(entry => entry.Key).ToList())
+                _refusedRetry.Remove(old);
+        }
+
+        if (retry.Count > 0)
+            _ = RetryRefusedAsync(retry);
+    }
+
+    async Task RetryRefusedAsync(HashSet<string> callsigns)
+    {
+        try
+        {
+            await Task.Delay(RefusedRetryDelay).ConfigureAwait(false);
+
+            var queued = false;
+            foreach (var fdr in FDP2.GetFDRs.ToList())
+            {
+                if (string.IsNullOrEmpty(fdr.Callsign) || !callsigns.Contains(fdr.Callsign) || !fdr.IsTrackedByMe || !ShouldPush(fdr))
+                    continue;
+                Merge(BuildFdrDto(fdr, forceRoute: false));
+                queued = true;
+            }
+
+            if (queued)
+                FlushNow();
+        }
+        catch (Exception ex)
+        {
+            // The flight's next update sends it, as it would have without this.
+            ActionLog.Log("FDR", $"Couldn't send a refused update again: {ex.Message}");
+        }
+    }
+
+    // A flush without waiting for the timer. One already under way may have read the queue before
+    // this, so another follows it.
+    int _flushAgain;
+
+    void FlushNow()
+    {
+        Interlocked.Exchange(ref _flushAgain, 1);
+        _ = Task.Run(FlushAsync);
+    }
+
     const int MaxBatchSize = 200;
 
     async Task FlushAsync()
@@ -1429,6 +1588,9 @@ public class FdrSync
         // One batch in flight at a time - see _flushing.
         if (Interlocked.CompareExchange(ref _flushing, 1, 0) != 0)
             return;
+
+        // Whatever asked for a flush so far is covered by this one.
+        Interlocked.Exchange(ref _flushAgain, 0);
 
         try
         {
@@ -1457,6 +1619,8 @@ public class FdrSync
                 session = _session;
             }
 
+            batch = WithoutSuperseded(batch);
+
             if (batch.Count > 0)
             {
                 // How much of the batch the server has taken.
@@ -1467,8 +1631,10 @@ public class FdrSync
                     // sweep carrying full routes for a busy session can pass either.
                     for (var offset = 0; offset < batch.Count; offset += MaxBatchSize)
                     {
-                        await _api.UpdateFdrBatchAsync(batch.Skip(offset).Take(MaxBatchSize));
+                        var part = batch.Skip(offset).Take(MaxBatchSize).ToList();
+                        var results = await _api.UpdateFdrBatchAsync(part);
                         sent = Math.Min(offset + MaxBatchSize, batch.Count);
+                        HandleResults(results, part, session);
                     }
                 }
                 catch (Exception ex)
@@ -1516,6 +1682,8 @@ public class FdrSync
         finally
         {
             Interlocked.Exchange(ref _flushing, 0);
+            if (Volatile.Read(ref _flushAgain) == 1)
+                _ = Task.Run(FlushAsync);
         }
     }
 

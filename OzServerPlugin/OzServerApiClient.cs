@@ -234,6 +234,17 @@ class OzServerErrorDto
     [JsonProperty("conflicts")] public List<OzServerSectorConflictDto>? Conflicts { get; set; }
 }
 
+public class OzServerFdrBatchResultDto
+{
+    [JsonProperty("results")] public List<OzServerFdrResultDto>? Results { get; set; }
+}
+
+public class OzServerFdrResultDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("updated")] public bool Updated { get; set; }
+}
+
 // One flight in POST /fdr/batch; mirrors flightSchema in OzServer-API (routes/flights.ts).
 // controlling_cid/controlling_callsign are the flight's datalink authority, not the session
 // identity PostRawAsync attaches: this session's own when it tracks the flight, and null - "nobody
@@ -698,9 +709,11 @@ public class OzServerApiClient
         PostAsync<OzServerResumeResponseDto>("/sectors/resume", new { position_sectors = positionSectors.ToArray() });
 
     // Every flight FdrSync has pending in one request. Each flight succeeds or is refused
-    // independently server-side; the per-flight results in the response are not read.
-    public Task UpdateFdrBatchAsync(IEnumerable<OzServerFdrUpdateDto> flights) =>
-        PostAsync("/fdr/batch", new { flights = flights.ToArray() });
+    // independently server-side, and the answer says which: one for a flight another controller has
+    // authority over is refused.
+    public async Task<IReadOnlyList<OzServerFdrResultDto>> UpdateFdrBatchAsync(IEnumerable<OzServerFdrUpdateDto> flights) =>
+        (await PostAsync<OzServerFdrBatchResultDto>("/fdr/batch", new { flights = flights.ToArray() }).ConfigureAwait(false)).Results
+        ?? new List<OzServerFdrResultDto>();
 
     // Deletes a flight's record because its owning controller cancelled the FDR - see
     // FdrSync.ReportOwnerCancel. The backend refuses (403) anyone but the owner.
