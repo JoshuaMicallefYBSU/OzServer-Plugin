@@ -6,6 +6,8 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-11-30
+
 ### Changed
 
 - **VatpacPlugin no longer takes sectors off you.** VatpacPlugin has its own sector handling: it
