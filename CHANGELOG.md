@@ -6,6 +6,18 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.3.7.1] - 2026-12-01
+
+### Added
+
+- **HF and VHF positions are kept apart.** A controller logged on to an HF position (Brisbane Radio)
+  can no longer open a VHF sector, nor one on a VHF position an HF sector: the two cannot be
+  cross-coupled. Transmitting on one, or adding it in the Sectors window, says so and adds nothing.
+  Howe stays with Tasman, which it belongs to. FMP positions are not affected.
+
+- **The live map shows aircraft on ADS-C.** An aircraft with no radar return is drawn with
+  vatSys's ADS symbol rather than the arrow. Until now the map could not tell the two apart.
+
 ### Fixed
 
 - **HF frequencies are never cross-coupled.** Gaining a sector worked on HF (Brisbane Radio) added
