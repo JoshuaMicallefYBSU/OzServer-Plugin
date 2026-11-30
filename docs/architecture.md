@@ -88,6 +88,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `OzServerOwnershipTracker.cs` | Owned sectors, kept in step with `MMI.SectorsControlled` and VSCS in both directions |
 | `AfvSectorClaimer.cs` | Turns VSCS transmit state into sector claims and releases |
 | `VscsTransmitMemory.cs` | Remembers which VSCS lines were transmitting, for a reconnect |
+| `VatpacSectors.cs` | Switches off VatpacPlugin's own sector handling while OzServer is running |
 | `PrimaryPosition.cs` | Which sectors a position takes when its controller logs on |
 | `PrimaryPositionWatcher.cs` | Gives a position back to its controller if they were online first |
 | `GracefulDisconnectReleaser.cs` | Releases everything on a deliberate exit |
@@ -141,6 +142,15 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 `AfvSectorClaimer` is adapted from [badvectors/VatpacPlugin](https://github.com/badvectors/VatpacPlugin)
 (`Sectors.cs`). The `Extending ...` controller-info line that came with it is not included, so the
 two plugins do not edit the same field.
+
+With both plugins installed, two things would be writing `MMI.SectorsControlled` from the VSCS
+panel, and VatpacPlugin's removes any controlled sector whose line is on the panel without
+transmitting. `VatpacSectors` therefore replaces each VatpacPlugin event handler that calls into
+its `Sectors` class with one that runs everything else that handler runs. The replacement is built
+from the handler's IL, so it does not depend on one VatpacPlugin version; a handler it cannot
+rebuild faithfully is left alone, `VatpacSectors.Quiet` reads false, and `VscsLines` goes back to
+removing a terminal area's sub-sector lines so they cannot sit idle. Disabling OzServer puts
+VatpacPlugin's handlers back.
 
 ## API endpoints
 

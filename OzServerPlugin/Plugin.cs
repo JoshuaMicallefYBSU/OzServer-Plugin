@@ -139,6 +139,8 @@ public class Plugin : IPlugin
         _ownershipTracker = new OzServerOwnershipTracker();
         // As early as possible: its VSCSFrequenciesChanged handler has to run before VatpacPlugin's.
         VscsLines.Initialise(_ownershipTracker);
+        // VatpacPlugin's own sector handling is switched off, wherever it is in the load order.
+        VatpacSectors.Initialise();
         ExtensionLimit.Initialise();
         // After the tracker: its connect-time grant keeps the tracker's RecentlyResumed sectors.
         _afvSectorClaimer = new AfvSectorClaimer(_ownershipTracker);

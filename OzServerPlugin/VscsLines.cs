@@ -13,7 +13,9 @@ namespace OzServerPlugin;
 // accepted request, a claim in the Sectors window, or a resume after reconnecting - gets no line.
 // BN-TRS_CTR was handed the TRT group by BN-TRT_CTR and had nothing to transmit TRT on.
 //
-// The line has to be transmitting, not only loaded. VatpacPlugin's Sectors.CheckActive runs on
+// The line has to be transmitting, not only loaded: taking over a position means working its
+// frequency. It also matters wherever VatpacPlugin's sector handling could not be switched off
+// (VatpacSectors). Its Sectors.CheckActive runs on
 // every VSCS change and takes out of MMI.SectorsControlled any controlled sector whose line is on
 // the panel but not transmitting (ML_APP lost MAV, MAW, MDN and MDS that way on each transmit
 // press), dropping every tag inside it. So the line is switched on in the same
@@ -141,6 +143,8 @@ static class VscsLines
     // Also what keeps VatpacPlugin's Sectors.CheckActive off them: it drops any controlled sector
     // whose line is on the panel without transmitting, and every tag inside it with it (PHR, on
     // PH_APP's logon on 23 Nov 2026).
+    //
+    // A TMA sub-sector's line is not removed - see KeepsOwnLine.
     static void RemoveSubSectorLines(IEnumerable<SectorsVolumes.Sector> primaries, string reason)
     {
         if (OzServerMode.Disabled || !Network.IsConnected)
@@ -150,10 +154,14 @@ static class VscsLines
         lock (_pending)
             waiting = _pending.Keys.ToList();
 
+        // Asked once for the whole pass: it looks through vatSys's event handlers.
+        var keepTmaLines = VatpacSectors.Quiet;
+
         foreach (var primary in primaries)
         {
             var stations = PrimaryPosition.CoveredBy(primary)
                 .Where(s => !s.Equals(primary) && _tracker?.IsMine(s) == true)
+                .Where(s => !(keepTmaLines && KeepsOwnLine(s)))
                 .Select(s => s.Callsign)
                 .Where(station => !string.IsNullOrEmpty(station)
                                   && !string.Equals(station, primary.Callsign, StringComparison.OrdinalIgnoreCase)
@@ -181,6 +189,17 @@ static class VscsLines
             }
         }
     }
+
+    // A TMA (approach or departure) sub-sector keeps its line: a controller holding a terminal area
+    // expects its frequencies on the panel (SY_APP, 30 Nov 2026, was left with 128.3 alone after
+    // being handed the ten Sydney TMA sectors, and added the other seven back by hand). Left as
+    // vatSys loaded it - idle, for the controller to switch on or not - and never put on Transmit
+    // here.
+    //
+    // Only while VatpacSectors.Quiet (see RemoveSubSectorLines): with VatpacPlugin's sector
+    // handling still running, a held sector whose line sits idle on the panel is taken out of
+    // vatSys with its tags on every VSCS change, so the line is removed as before.
+    static bool KeepsOwnLine(SectorsVolumes.Sector subSector) => PrimaryPosition.IsTmaSector(subSector);
 
     public static void TransmitOn(SectorsVolumes.Sector sector, string reason)
     {

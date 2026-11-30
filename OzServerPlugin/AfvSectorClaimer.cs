@@ -26,7 +26,9 @@ namespace OzServerPlugin;
 public class AfvSectorClaimer
 {
     readonly OzServerOwnershipTracker _tracker;
-    readonly HashSet<VSCSFrequency> _subscribed = new();
+    // Each line listened to, with whether it was receiving or transmitting when last seen - what
+    // tells a line going idle from one that was idle all along (see HandleLineEvent).
+    readonly Dictionary<VSCSFrequency, bool> _subscribed = new();
     // Network.Me.Callsign when Init() last granted a position. VSCSFrequenciesChanged fires both
     // for a position change and for a line added or removed while working the same position, and
     // only the former re-baselines - see the handler.
@@ -173,36 +175,61 @@ public class AfvSectorClaimer
     {
         var current = Audio.VSCSFrequencies;
 
-        foreach (var freq in _subscribed.Except(current).ToList())
+        foreach (var freq in _subscribed.Keys.Except(current).ToList())
         {
             freq.TransmitChanged -= OnLineStateChanged;
             freq.ReceiveChanged -= OnReceiveChanged;
             _subscribed.Remove(freq);
         }
 
-        foreach (var freq in current.Except(_subscribed))
+        foreach (var freq in current.Except(_subscribed.Keys).ToList())
         {
             freq.TransmitChanged += OnLineStateChanged;
             freq.ReceiveChanged += OnReceiveChanged;
-            _subscribed.Add(freq);
+            _subscribed[freq] = freq.Transmit || freq.Receive;
         }
-    }
-
-    // ReceiveChanged matters only for the line going idle - see OnLineStateChanged. A Transmit press
-    // raises it too, after TransmitChanged has handled the press, and running the claim again would
-    // repeat anything it shows (a transmit prompt is de-duplicated, the FMP "cannot assume" notice
-    // is not).
-    void OnReceiveChanged(object? sender, EventArgs e)
-    {
-        if (sender is VSCSFrequency { Transmit: false, Receive: false })
-            OnLineStateChanged(sender, e);
     }
 
     // What the two handlers do, contained: vatSys raises these events from inside its own VSCS click
     // handling (VSCSControlDX.Execute), where an exception would leave the panel locked out and end
     // the process.
+    void OnReceiveChanged(object? sender, EventArgs e) =>
+        UiThread.Guard(() => HandleLineEvent(sender, fromReceive: true))();
+
     void OnLineStateChanged(object? sender, EventArgs e) =>
-        UiThread.Guard(() => HandleLineStateChanged(sender))();
+        UiThread.Guard(() => HandleLineEvent(sender, fromReceive: false))();
+
+    // Decides which of a line's events are a change worth acting on.
+    //
+    // ReceiveChanged matters only for the line going idle - see HandleLineStateChanged. A Transmit
+    // press raises it too, after TransmitChanged has handled the press, and running the claim again
+    // would repeat anything it shows (a transmit prompt is de-duplicated, the FMP "cannot assume"
+    // notice is not).
+    //
+    // A line that was idle and still is has not gone idle. A held TMA sub-sector's line sits on the
+    // panel idle (VscsLines.KeepsOwnLine), and pressing Receive on it writes Transmit = false first -
+    // with both flags off, as they were. Read as the controller leaving the frequency, that press
+    // would release the sector they are about to listen on.
+    void HandleLineEvent(object? sender, bool fromReceive)
+    {
+        if (sender is VSCSFrequency line)
+        {
+            var active = line.Transmit || line.Receive;
+            // A line not listened to through ResubscribeTransmitChanged is taken as having been
+            // active, which is how every line was read before this was tracked.
+            var wasActive = !_subscribed.TryGetValue(line, out var was) || was;
+            if (_subscribed.ContainsKey(line))
+                _subscribed[line] = active;
+
+            if (fromReceive && active)
+                return;
+
+            if (!active && !wasActive)
+                return;
+        }
+
+        HandleLineStateChanged(sender);
+    }
 
     // Both events, because Idle and Receive cannot be told apart from TransmitChanged alone.
     // vatSys's VSCS buttons (VSCSControlDX, VSCS_Button_Freq_*) set the two flags in a fixed order:

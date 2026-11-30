@@ -6,6 +6,31 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Changed
+
+- **VatpacPlugin no longer takes sectors off you.** VatpacPlugin has its own sector handling: it
+  removes any sector you control whose frequency is on the VSCS panel without transmitting, each
+  time anything on the panel changes. That happened about three seconds into every APP logon and
+  again on every Transmit press, and OzServer put the sectors back a moment later, sometimes
+  after vatSys had already let go of the tags inside them. OzServer now switches that part of
+  VatpacPlugin off while it is running. The rest of VatpacPlugin is untouched, including its
+  "Extending" controller-info line. **Tools > Disable OzServer** gives VatpacPlugin its sector
+  handling back for the rest of the session. A VatpacPlugin version OzServer cannot do this to
+  safely is left alone, and OzServer then behaves as it did before.
+
+- **Approach and departure frequencies stay on your VSCS panel.** When you gain a terminal
+  area's sectors (at logon, by request, or in the Sectors window), the sub-sector frequencies
+  vatSys loaded are no longer removed. They stay as vatSys loaded them, idle, for you to switch
+  on if you want them; holding the sectors does not depend on it. Enroute sub-sector lines are
+  still removed (0.3.1's "fewer lines on the panel").
+
+### Fixed
+
+- **Pressing Receive on an idle frequency released its sector.** Receive, or Idle, pressed on a
+  line that was already idle was read as you leaving that frequency, and released a sector you
+  held on it. A sector is now released from the panel only when its line goes from Transmit or
+  Receive to Idle.
+
 ## [0.3.5.1] - 2026-11-27
 
 ### Added
