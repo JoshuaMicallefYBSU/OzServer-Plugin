@@ -6,6 +6,16 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.3.7.2] - 2026-12-01
+
+### Fixed
+
+- **A frequency could be missing after a crash, though you still held its sector.** The frequencies
+  you were transmitting on were not always remembered: not if you had left the VSCS panel alone for
+  two hours, not if the plugin had put you on one itself, and not if vatSys had yet to report your
+  position when you reconnected. A sector worked under another (Wonthaggi, under Huon) then came back
+  without its line. All three are fixed, and a line still to be put back is no longer removed.
+
 ## [0.3.7.1] - 2026-12-01
 
 ### Added
