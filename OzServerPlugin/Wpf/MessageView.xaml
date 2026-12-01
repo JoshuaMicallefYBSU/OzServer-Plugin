@@ -1,0 +1,38 @@
+<!--
+    The content of SectorMessageWindow and the dialogs built on it: the message in a sunken pane, and
+    a row of buttons centred under it. Fixed width, so a sector list wraps into a few lines; the pane
+    is as tall as the message, between MinHeight and MaxHeight, and scrolls past that.
+-->
+<wpf:VatSysView
+    x:Class="OzServerPlugin.Wpf.MessageView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolbox="clr-namespace:vatSysToolbox"
+    xmlns:controls="clr-namespace:vatSysToolbox.Controls"
+    xmlns:wpf="clr-namespace:OzServerPlugin.Wpf">
+
+    <StackPanel Width="520">
+        <Grid Margin="10,10,10,0" MinHeight="76" MaxHeight="260">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <controls:BeveledBorder Grid.Column="0" BevelType="Sunken" BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                <ScrollViewer x:Name="Scroller" Focusable="False"
+                              HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+                    <TextBlock x:Name="Message" Margin="6,6"
+                               TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center"
+                               FontSize="{x:Static wpf:VatSysFonts.WinVerySmall}"
+                               Foreground="{toolbox:VatSysColour InteractiveText}" />
+                </ScrollViewer>
+            </controls:BeveledBorder>
+
+            <!-- Only while the message is longer than the pane - see MessageView.xaml.cs. -->
+            <controls:CustomScrollBar x:Name="ScrollBar" Grid.Column="1" Width="20" Margin="2,0,0,0"
+                                      Visibility="Collapsed" ScrollViewer="{Binding ElementName=Scroller}" />
+        </Grid>
+
+        <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,10" />
+    </StackPanel>
+</wpf:VatSysView>

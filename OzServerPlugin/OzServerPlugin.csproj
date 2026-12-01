@@ -7,6 +7,13 @@
         <LangVersion>latest</LangVersion>
         <!-- vatSys.exe is x86, and the plugin loads into its process. -->
         <PlatformTarget>x86</PlatformTarget>
+        <!--
+          The windows' content is WPF, hosted in vatSys's own WinForms window frame (Wpf\WpfForm.cs).
+          UseWindowsForms is deliberately not set: it would add global usings for System.Drawing and
+          System.Windows.Forms, whose Point, Size, Button and the like collide with WPF's in every
+          view. The WinForms assemblies are referenced below instead.
+        -->
+        <UseWPF>true</UseWPF>
 
         <!--
           Never rename: OzServerPlugin.dll is the DllName the vatSys Launcher detects an install by,
@@ -70,14 +77,6 @@
             <Private>False</Private>
         </Reference>
         <!--
-          vatSys's own control library (TreeViewEx, GenericButton, ...), so the plugin's windows
-          use the same control types as vatSys's. Private=False as above.
-        -->
-        <Reference Include="VATSYSControls">
-            <HintPath>$(VatSysPath)\bin\VATSYSControls.dll</HintPath>
-            <Private>False</Private>
-        </Reference>
-        <!--
           The copy of Newtonsoft.Json vatSys already loads, rather than one from NuGet.
           Private=False avoids shipping a second, possibly different, version into the process.
         -->
@@ -100,6 +99,8 @@
         <Reference Include="System.Drawing" />
         <Reference Include="System.Net.Http" />
         <Reference Include="System.Windows.Forms" />
+        <!-- ElementHost, which puts WPF content inside a WinForms window. -->
+        <Reference Include="WindowsFormsIntegration" />
     </ItemGroup>
 
 </Project>

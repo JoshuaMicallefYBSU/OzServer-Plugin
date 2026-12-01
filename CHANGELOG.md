@@ -6,6 +6,15 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Changed
+
+- **The plugin's windows are drawn with WPF.** The Sector Configuration window, the Arrival List,
+  the prompts and notices, the OzServer announcement and reply windows, and the SELCAL debug
+  window keep vatSys's own window frame and look the same, but what is inside them is now WPF,
+  styled with [vatSysToolbox](https://github.com/YuKitsune/vatSysToolbox). The Sector Configuration
+  window's lists scroll with vatSys's scroll bar directly, without the workarounds the WinForms
+  tree needed to keep its own scroll bar hidden.
+
 ## [0.3.7.2] - 2026-12-01
 
 ### Fixed

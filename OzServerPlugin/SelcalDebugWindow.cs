@@ -5,6 +5,7 @@ using System.Linq;
 using System.Media;
 using System.Text;
 using System.Windows.Forms;
+using OzServerPlugin.Wpf;
 using vatsys;
 
 namespace OzServerPlugin;
@@ -20,7 +21,7 @@ namespace OzServerPlugin;
 //    AFV's own frequencies, so it is what AFV would transmit.
 //  - Transmit: on the air, exactly as vatSys's SELCAL window sends it (Audio.TransmitSELCAL with the
 //    four tones), reporting what AFV says. Audio only: no FSD SELCAL message is sent.
-sealed class SelcalDebugWindow : BaseForm
+sealed class SelcalDebugWindow : WpfForm
 {
     // Shown dash-separated, sent without the dash.
     static readonly (string Group, string Code)[] Samples =
@@ -36,12 +37,7 @@ sealed class SelcalDebugWindow : BaseForm
     const double GapSeconds = 0.2;
     const int SampleRate = 44100;
 
-    readonly ListBox _samples;
-    readonly TextField _code;
-    readonly TextBox _output;
-    // This window's own, unlike vatSys's shared fonts: a control does not dispose the font it is
-    // given, so it is disposed with the window.
-    readonly Font _outputFont = new(FontFamily.GenericMonospace, 9f);
+    readonly SelcalDebugView _view;
     SoundPlayer? _player;
 
     public SelcalDebugWindow()
@@ -50,82 +46,44 @@ sealed class SelcalDebugWindow : BaseForm
         Text = "SELCAL Debug";
         HasCloseButton = true;
         MiddleClickClose = false;
-        KeyPreview = true;
-        BackColor = Colours.GetColour(Colours.Identities.WindowBackground);
-        ClientSize = new Size(560, 380);
-        MinimumSize = new Size(480, 300);
+        Resizeable = true;
+        ClientSize = new Size(660, 380);
+        MinimumSize = new Size(600, 300);
 
-        var font = MMI.eurofont_winsml;
-        var text = Colours.GetColour(Colours.Identities.InteractiveText);
+        _view = new SelcalDebugView();
 
-        _samples = new ListBox
-        {
-            Location = new Point(6, 6),
-            Size = new Size(170, 368),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left,
-            BorderStyle = BorderStyle.FixedSingle,
-            IntegralHeight = false,
-            Font = font,
-            BackColor = BackColor,
-            ForeColor = text
-        };
         foreach (var (group, code) in Samples)
-            _samples.Items.Add($"{group,-9} {code}");
-        _samples.SelectedIndexChanged += (_, _) =>
+            _view.Samples.Items.Add($"{group,-9} {code}");
+        _view.Samples.SelectionChanged += (_, _) =>
         {
-            if (_samples.SelectedIndex >= 0)
+            if (_view.Samples.SelectedIndex >= 0)
             {
-                _code!.Text = Samples[_samples.SelectedIndex].Code;
+                _view.Code.Text = Samples[_view.Samples.SelectedIndex].Code;
                 Check();
             }
         };
-        _samples.DoubleClick += (_, _) => Play();
+        _view.Samples.MouseDoubleClick += (_, _) => Play();
 
-        var codeLabel = new Label { Text = "Code", Location = new Point(184, 10), AutoSize = true, Font = font, ForeColor = text };
-        _code = new TextField
+        _view.Code.KeyDown += (_, e) =>
         {
-            Location = new Point(226, 6),
-            Width = 80,
-            MaxLength = 8,
-            CharacterCasing = CharacterCasing.Upper,
-            Font = font,
-            TakesReturn = true
+            if (e.Key == System.Windows.Input.Key.Return)
+            {
+                e.Handled = true;
+                Check();
+            }
         };
-        _code.OnReturn += (_, _) => Check();
+        _view.CheckButton.Click += (_, _) => Check();
+        _view.PlayButton.Click += (_, _) => Play();
+        _view.TransmitButton.Click += (_, _) => Transmit();
 
-        var check = Button("Check", 314, Check);
-        var play = Button("Play", 392, Play);
-        var transmit = Button("Transmit on air", 470, Transmit);
-        transmit.Width = 84;
+        SetView(_view, sizeToContent: false);
 
-        _output = new TextBox
-        {
-            Location = new Point(184, 40),
-            Size = new Size(370, 334),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = _outputFont,
-            BackColor = Colours.GetColour(Colours.Identities.StripBackground),
-            ForeColor = Colours.GetColour(Colours.Identities.StripText)
-        };
-
-        Controls.AddRange(new Control[] { _samples, codeLabel, _code, check, play, transmit, _output });
         Log("Pick a code on the left (double-click plays it), or type one and press Check.");
         Log("Play is local only. Transmit sends the tones on your TX frequencies.");
     }
 
-    GenericButton Button(string label, int x, Action onClick)
-    {
-        var button = new GenericButton { Text = label, Location = new Point(x, 5), Size = new Size(72, 24) };
-        button.Click += (_, _) => onClick();
-        return button;
-    }
-
     // The four tones, as vatSys sends them: dash and spaces gone.
-    string Tones => new string((_code.Text ?? "").ToUpperInvariant().Where(c => c != '-' && c != ' ').ToArray());
+    string Tones => new string((_view.Code.Text ?? "").ToUpperInvariant().Where(c => c != '-' && c != ' ').ToArray());
 
     void Check()
     {
@@ -277,7 +235,8 @@ sealed class SelcalDebugWindow : BaseForm
 
     void Log(string line)
     {
-        _output.AppendText(line + Environment.NewLine);
+        _view.Output.AppendText(line + Environment.NewLine);
+        _view.Output.ScrollToEnd();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -285,13 +244,5 @@ sealed class SelcalDebugWindow : BaseForm
         _player?.Stop();
         _player?.Dispose();
         base.OnFormClosed(e);
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        // After the controls, so nothing is still drawing with it.
-        base.Dispose(disposing);
-        if (disposing)
-            _outputFont.Dispose();
     }
 }

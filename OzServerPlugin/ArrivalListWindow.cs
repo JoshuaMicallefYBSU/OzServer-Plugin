@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
+using System.Globalization;
 using System.Linq;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using OzServerPlugin.Wpf;
 using vatsys;
-using ScrollBar = VATSYSControls.ScrollBar;
+using vatSysToolbox;
+using Padding = System.Windows.Forms.Padding;
+using FormWindowState = System.Windows.Forms.FormWindowState;
 
 namespace OzServerPlugin;
 
@@ -20,25 +26,21 @@ namespace OzServerPlugin;
 // Above the list, two badges, each half its width: how many controllers have it open (who,
 // on hover), whether the airport's FMP is online - while it is, only the FMP may reorder, and the
 // strips do not drag for anyone else.
-sealed class ArrivalListWindow : BaseForm
+//
+// vatSys's window frame around a WPF ArrivalListView; the strips are an ArrivalLadder inside it.
+sealed class ArrivalListWindow : WpfForm
 {
     const int BadgeHeight = 18;
     const int BadgeGap = 2;
 
-    static readonly Color NeutralBack = Color.FromArgb(214, 214, 214);
-    static readonly Color NeutralText = Color.FromArgb(40, 40, 40);
-    static readonly Color OnlineBack = Color.FromArgb(0, 100, 0);
-    static readonly Color OfflineBack = Color.FromArgb(140, 0, 0);
+    static readonly Color NeutralBack = Color.FromRgb(214, 214, 214);
+    static readonly Color NeutralText = Color.FromRgb(40, 40, 40);
+    static readonly Color OnlineBack = Color.FromRgb(0, 100, 0);
+    static readonly Color OfflineBack = Color.FromRgb(140, 0, 0);
 
     readonly ArrivalListSync _sync;
-    readonly InsetPanel _inset;
+    readonly ArrivalListView _view;
     readonly ArrivalLadder _ladder;
-    readonly ScrollBar _scrollBar;
-    readonly ArrivalBadge _connectedBadge;
-    readonly ArrivalBadge _fmpBadge;
-    // One tooltip for the three badges, shown by WinForms itself on hover: it stays up while the
-    // mouse is anywhere over a badge, and its text is replaced only when it actually changes.
-    readonly ToolTip _tooltip = new() { InitialDelay = 300, ReshowDelay = 100, AutoPopDelay = 30000, ShowAlways = true };
 
     public string Airport { get; }
 
@@ -54,80 +56,27 @@ sealed class ArrivalListWindow : BaseForm
         MiddleClickClose = false;
         HasCloseButton = true;
         HasMaximizeButton = false;
-        BackColor = Colours.GetColour(Colours.Identities.WindowBackground);
         // vatSys's SequenceWindow, to the pixel, with the badge row added above the list.
-        ClientSize = new Size(LockedClientWidth, 250 + BadgeHeight + BadgeGap);
-        MinimumSize = new Size(0, 160);
+        ClientSize = new System.Drawing.Size(LockedClientWidth, 250 + BadgeHeight + BadgeGap);
+        MinimumSize = new System.Drawing.Size(0, 160);
 
-        _connectedBadge = new ArrivalBadge();
-        _fmpBadge = new ArrivalBadge();
-
-        var listTop = 2 + BadgeHeight + BadgeGap;
-        _inset = new InsetPanel
+        _view = new ArrivalListView();
+        _ladder = new ArrivalLadder(this);
+        _view.Scroller.Content = _ladder;
+        // One strip's pitch per notch, as vatSys's list scrolls, rather than WPF's three lines.
+        _view.Scroller.PreviewMouseWheel += (_, e) =>
         {
-            Location = new Point(2, listTop),
-            Size = new Size(305, 246)
+            e.Handled = true;
+            Wheel(e.Delta);
         };
-        _ladder = new ArrivalLadder(this)
-        {
-            Location = new Point(3, 3),
-            Size = new Size(297, 240),
-            Padding = new Padding(3)
-        };
-        _inset.Controls.Add(_ladder);
 
-        _scrollBar = new ScrollBar
-        {
-            ActualHeight = 10,
-            Change = 1,
-            Location = new Point(310, listTop),
-            MinimumSize = new Size(0, 7),
-            Orientation = ScrollOrientation.VerticalScroll,
-            PreferredHeight = 10,
-            Size = new Size(20, 246),
-            Value = 0,
-            BackColor = Colours.GetColour(Colours.Identities.WindowButtonSelected),
-            ForeColor = Colours.GetColour(Colours.Identities.WindowBackground)
-        };
-        _scrollBar.Scroll += (_, _) => ScrollTo(_scrollBar.Value);
-        _scrollBar.Scrolling += (_, _) => ScrollTo(_scrollBar.Value);
-
-        Controls.Add(_connectedBadge);
-        Controls.Add(_fmpBadge);
-        Controls.Add(_scrollBar);
-        Controls.Add(_inset);
-
-        _ladder.WheelScrolled += Wheel;
-        _ladder.ContentHeightChanged += (_, _) => ConfigureScrollBar();
-        _ladder.Resize += (_, _) => ConfigureScrollBar();
+        SetView(_view, sizeToContent: false);
+        // The list runs to 4 px from the bottom, as vatSys's SequenceWindow's does, over the strip
+        // WpfForm leaves for the size grip.
+        Padding = new Padding(0);
 
         SetConnected(null);
         SetFmp(null);
-        // Locked to vatSys's width - see OnNonClientAreaHitTest. No maximise for the same reason.
-        LayoutContent();
-        ConfigureScrollBar();
-    }
-
-    // Everything placed by hand from the client size rather than left to anchors: under BaseForm
-    // the anchored list and scroll bar ran on past the bottom of the window, taking the scroll
-    // bar's down arrow with them. The list and scroll bar fill the height below the badges, 4 px
-    // short of the bottom as in vatSys's SequenceWindow; each badge is half the list's width.
-    void LayoutContent()
-    {
-        var listTop = 2 + BadgeHeight + BadgeGap;
-        var listHeight = Math.Max(0, ClientSize.Height - listTop - 4);
-        _inset.Bounds = new Rectangle(2, listTop, LockedClientWidth - 27, listHeight);
-        _scrollBar.Bounds = new Rectangle(LockedClientWidth - 22, listTop, 20, listHeight);
-
-        var left = _inset.Left;
-        var width = _inset.Width;
-        var each = (width - BadgeGap) / 2;
-        _connectedBadge.Bounds = new Rectangle(left, 2, each, BadgeHeight);
-        _fmpBadge.Bounds = new Rectangle(left + each + BadgeGap, 2, width - each - BadgeGap, BadgeHeight);
-
-        // The list fills the inset, as vatSys's does (3 px in, 297 x 240 in a 305 x 246 inset). Set
-        // here rather than left to its anchors, which do not apply until the window has a handle.
-        _ladder.Bounds = new Rectangle(3, 3, Math.Max(0, _inset.Width - 8), Math.Max(0, _inset.Height - 6));
     }
 
     // The list as OzServer last sent it. Null clears it (disconnected).
@@ -170,39 +119,31 @@ sealed class ArrivalListWindow : BaseForm
     void SetConnected(OzServerArrivalListDto? list)
     {
         if (list == null)
-            Show(_connectedBadge, "- Connected", NeutralBack, NeutralText, "Not known while OzServer isn't answering");
+            _view.ConnectedBadge.Set("- Connected", NeutralBack, NeutralText, "Not known while OzServer isn't answering");
         else
-            Show(_connectedBadge, $"{list.Viewers} Connected", NeutralBack, NeutralText,
+            _view.ConnectedBadge.Set($"{list.Viewers} Connected", NeutralBack, NeutralText,
                 list.ViewerCallsigns.Count > 0 ? string.Join("\n", list.ViewerCallsigns) : "Nobody has this list open");
     }
 
     void SetFmp(OzServerArrivalFmpDto? fmp)
     {
         if (fmp == null)
-            Show(_fmpBadge, "FMP Unknown", NeutralBack, NeutralText, "Not known while OzServer isn't answering");
+            _view.FmpBadge.Set("FMP Unknown", NeutralBack, NeutralText, "Not known while OzServer isn't answering");
         else if (fmp.Online)
-            Show(_fmpBadge, "FMP Online", OnlineBack, Color.White, $"{fmp.Callsign ?? fmp.Position} is online - only they can reorder this list");
+            _view.FmpBadge.Set("FMP Online", OnlineBack, Colors.White, $"{fmp.Callsign ?? fmp.Position} is online - only they can reorder this list");
         else
-            Show(_fmpBadge, "FMP Offline", OfflineBack, Color.White, $"{fmp.Position} is offline - anyone can reorder this list");
-    }
-
-    void Show(ArrivalBadge badge, string text, Color back, Color fore, string tooltip)
-    {
-        badge.Set(text, back, fore);
-        // Replaced only when it differs: setting it again, even to the same text, makes WinForms
-        // hide and reshow a tooltip that is up.
-        if (_tooltip.GetToolTip(badge) != tooltip)
-            _tooltip.SetToolTip(badge, tooltip);
+            _view.FmpBadge.Set("FMP Offline", OfflineBack, Colors.White, $"{fmp.Position} is offline - anyone can reorder this list");
     }
 
     // vatSys's own Arrival List's width (a 332 px client area) plus about 15%, so a full
-    // 15-character global ops field fits in the strip font; only the height can be dragged. vatSys's frame answers the resize edges with the standard hit-test codes, so the side
-    // edges become plain border and the corners resize the height only.
+    // 15-character global ops field fits in the strip font; only the height can be dragged. vatSys's
+    // frame answers the resize edges with the standard hit-test codes, so the side edges become
+    // plain border and the corners resize the height only.
     const int LockedClientWidth = 383;
     const int HtLeft = 10, HtRight = 11, HtTop = 12, HtTopLeft = 13, HtTopRight = 14;
     const int HtBottom = 15, HtBottomLeft = 16, HtBottomRight = 17, HtBorder = 18;
 
-    protected override int OnNonClientAreaHitTest(Point point)
+    protected override int OnNonClientAreaHitTest(System.Drawing.Point point)
     {
         var hit = base.OnNonClientAreaHitTest(point);
         return hit switch
@@ -219,67 +160,37 @@ sealed class ArrivalListWindow : BaseForm
     {
         base.OnResize(e);
         if (WindowState == FormWindowState.Normal && ClientSize.Width != LockedClientWidth)
-            ClientSize = new Size(LockedClientWidth, ClientSize.Height);
-        // Null while the constructor is still setting the size, before the controls exist.
-        if (_inset != null)
-        {
-            LayoutContent();
-            ConfigureScrollBar();
-        }
-    }
-
-    protected override void OnFormClosed(FormClosedEventArgs e)
-    {
-        _tooltip.Dispose();
-        base.OnFormClosed(e);
+            ClientSize = new System.Drawing.Size(LockedClientWidth, ClientSize.Height);
     }
 
     // A strip dropped somewhere new: -1 above the bar, otherwise its place in the sequence.
     internal void RequestMove(string callsign, int seqIndex) => _ = _sync.MoveAsync(Airport, callsign, seqIndex);
 
-    void ConfigureScrollBar()
-    {
-        _scrollBar.PreferredHeight = _ladder.ContentHeight;
-        _scrollBar.ActualHeight = _ladder.ClientRectangle.Height;
-        _scrollBar.Change = ArrivalLadder.RowPitch;
-        var max = Math.Max(0, _ladder.ContentHeight - _ladder.ClientRectangle.Height);
-        if (_ladder.ScrollOffset > max)
-            ScrollTo(max);
-        _scrollBar.Value = _ladder.ScrollOffset;
-        _scrollBar.Invalidate();
-    }
-
-    void ScrollTo(int value)
-    {
-        _ladder.ScrollOffset = Math.Max(0, value);
-        _ladder.Invalidate();
-        _scrollBar.Invalidate();
-    }
-
-    protected override void OnMouseWheel(MouseEventArgs e)
-    {
-        Wheel(e.Delta);
-        base.OnMouseWheel(e);
-    }
-
     void Wheel(int delta)
     {
         if (delta == 0)
             return;
-        var max = Math.Max(0, _ladder.ContentHeight - _ladder.ClientRectangle.Height);
-        var value = Math.Max(0, Math.Min(max, _ladder.ScrollOffset + (delta > 0 ? -ArrivalLadder.RowPitch : ArrivalLadder.RowPitch)));
-        _scrollBar.Value = value;
-        ScrollTo(value);
+        var scroller = _view.Scroller;
+        var target = scroller.VerticalOffset + (delta > 0 ? -ArrivalLadder.RowPitch : ArrivalLadder.RowPitch);
+        scroller.ScrollToVerticalOffset(Math.Max(0, Math.Min(scroller.ScrollableHeight, target)));
     }
 }
 
 // The strips. Drawn by hand, as vatSys's SequenceLadderDX is, in the same colours, fonts and sizes.
-sealed class ArrivalLadder : Control
+// As tall as all of its strips; the ScrollViewer around it shows the part that fits. A Canvas, so the
+// global ops editor can sit over the strip it edits.
+sealed class ArrivalLadder : Canvas
 {
     // vatSys's SequenceLadderDX.FlightSize is 300 x 26, with a small gap between strips.
-    const int RowHeight = 26;
-    public const int RowPitch = RowHeight + 3;
-    const int DragThreshold = 4;
+    const double RowHeight = 26;
+    public const double RowPitch = RowHeight + 3;
+    const double DragThreshold = 4;
+    // Space around the strips inside the sunken border: where vatSys's SequenceWindow (and this
+    // window's WinForms version) put them, 8 px from the window's left edge and 33 px from its
+    // right, scroll bar included.
+    const double PadLeft = 4;
+    const double PadRight = 7;
+    const double PadTop = 4;
 
     readonly ArrivalListWindow _window;
     List<OzServerArrivalFlightDto> _unsequenced = new();
@@ -290,18 +201,21 @@ sealed class ArrivalLadder : Control
     OzServerArrivalFlightDto? _pressed;
     Point _pressPoint;
     bool _dragging;
-    int _dragY;
-    TextField? _opsEditor;
+    double _dragY;
+    TextBox? _opsEditor;
 
-    public int ScrollOffset { get; set; }
-    public int ContentHeight => (_unsequenced.Count + 1 + _sequenced.Count) * RowPitch + Padding.Vertical;
-    public event EventHandler? ContentHeightChanged;
+    double ContentHeight => (_unsequenced.Count + 1 + _sequenced.Count) * RowPitch + PadTop * 2;
 
     public ArrivalLadder(ArrivalListWindow window)
     {
         _window = window;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = Colours.GetColour(Colours.Identities.WindowBackground);
+        Background = VatSysColours.GetColour(Colours.Identities.WindowBackground);
+        ClipToBounds = true;
+        Height = ContentHeight;
+        // A fixed height in a taller viewport would otherwise be centred in it.
+        VerticalAlignment = VerticalAlignment.Top;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Aliased);
     }
 
     // The list as OzServer last sent it, before finished flights are taken out.
@@ -328,7 +242,6 @@ sealed class ArrivalLadder : Control
     void Rebuild()
     {
         var list = _all.Where(f => !IsFinished(f.Callsign)).ToList();
-        var height = ContentHeight;
         _unsequenced = list.Where(f => f.SeqIndex < 0).ToList();
         // Top of the sequence first, as listed.
         _sequenced = list.Where(f => f.SeqIndex >= 0).OrderByDescending(f => f.SeqIndex).ToList();
@@ -347,9 +260,9 @@ sealed class ArrivalLadder : Control
                 _pressed = current;
         }
 
-        if (ContentHeight != height)
-            ContentHeightChanged?.Invoke(this, EventArgs.Empty);
-        Invalidate();
+        if (Height != ContentHeight)
+            Height = ContentHeight;
+        InvalidateVisual();
     }
 
     // Every row top to bottom: the unsequenced flights, the bar (null), the sequence.
@@ -362,30 +275,39 @@ sealed class ArrivalLadder : Control
         return rows;
     }
 
-    Rectangle RowRect(int index) =>
-        new(Padding.Left, Padding.Top + index * RowPitch - ScrollOffset, ClientSize.Width - Padding.Horizontal, RowHeight);
+    Rect RowRect(int index) =>
+        new(PadLeft, PadTop + index * RowPitch, Math.Max(0, ActualWidth - PadLeft - PadRight), RowHeight);
 
     // Column positions, from vatSys's PaintFlight: each field as wide as its longest text in its
     // font (vatSys multiplies MMI.FontWidth out; measured here, which needs nothing set up first).
-    (Rectangle Time, Rectangle Callsign, Rectangle Type, Rectangle Ops) Columns(Rectangle row)
+    (Rect Time, Rect Callsign, Rect Type, Rect Ops) Columns(Rect row)
     {
         _widths ??= (Measure("00:00", MMI.eurofont_winsml), Measure("WWW7777", MMI.eurofont_sml), Measure("WWWW/W", MMI.eurofont_winsml));
         var (timeWidth, callsignWidth, typeWidth) = _widths.Value;
-        var time = new Rectangle(row.Left + 4, row.Top, timeWidth, row.Height);
-        var callsign = new Rectangle(time.Right + 4, row.Top, callsignWidth, row.Height);
-        var type = new Rectangle(callsign.Right + 4, row.Top, typeWidth, row.Height);
-        var ops = new Rectangle(type.Right + 5, row.Top, Math.Max(0, row.Right - 2 - (type.Right + 5)), row.Height);
+        var time = new Rect(row.Left + 4, row.Top, timeWidth, row.Height);
+        var callsign = new Rect(time.Right + 4, row.Top, callsignWidth, row.Height);
+        var type = new Rect(callsign.Right + 4, row.Top, typeWidth, row.Height);
+        var ops = new Rect(type.Right + 5, row.Top, Math.Max(0, row.Right - 2 - (type.Right + 5)), row.Height);
         return (time, callsign, type, ops);
     }
 
-    (int Time, int Callsign, int Type)? _widths;
+    (double Time, double Callsign, double Type)? _widths;
 
-    static int Measure(string text, Font font) =>
-        TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width + 1;
+    static readonly Typeface Face = new(VatSysFont.Family, FontStyles.Normal, VatSysFont.Weight, FontStretches.Normal);
+
+    static FormattedText Text(string text, double size, Brush brush) =>
+        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, size, brush, null, TextFormattingMode.Display, 1.0);
+
+    // Widths are measured as GDI measures them, in vatSys's own fonts, so the columns fall where
+    // vatSys's (and this list's WinForms version's) did: WPF measures Terminus a few pixels
+    // narrower per field.
+    static double Measure(string text, System.Drawing.Font font) =>
+        System.Windows.Forms.TextRenderer.MeasureText(text, font, System.Drawing.Size.Empty,
+            System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width + 1;
 
     // The text if it fits the width; otherwise as many leading characters as fit with an asterisk
     // for the rest, as vatSys's TruncateField marks a cut field.
-    static string TruncateToFit(string text, Font font, int width)
+    static string TruncateToFit(string text, System.Drawing.Font font, double width)
     {
         if (Measure(text, font) <= width)
             return text;
@@ -398,10 +320,9 @@ sealed class ArrivalLadder : Control
         return "*";
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnRender(DrawingContext dc)
     {
-        var g = e.Graphics;
-        g.Clear(BackColor);
+        base.OnRender(dc);
 
         var rows = Rows(_dragging ? _pressed : null);
         // While dragging, the strips open a gap where the dragged one would land.
@@ -411,56 +332,46 @@ sealed class ArrivalLadder : Control
             if (slot == gap)
                 slot++;
             var rect = RowRect(slot);
-            if (rect.Bottom < 0 || rect.Top > ClientSize.Height)
-                continue;
             if (rows[i] is { } flight)
-                PaintFlight(g, flight, rect, dragged: false);
+                PaintFlight(dc, flight, rect, dragged: false);
             else
-                PaintBar(g, rect);
+                dc.DrawRectangle(VatSysColours.GetColour(Colours.Identities.ListSeparator), null, rect);
         }
 
         if (_dragging && _pressed != null)
         {
             var rect = RowRect(0);
             rect.Y = _dragY - RowHeight / 2;
-            PaintFlight(g, _pressed, rect, dragged: true);
+            PaintFlight(dc, _pressed, rect, dragged: true);
         }
     }
 
-    static void PaintBar(Graphics g, Rectangle rect)
-    {
-        using var brush = new SolidBrush(Colours.GetColour(Colours.Identities.ListSeparator));
-        g.FillRectangle(brush, rect);
-    }
-
-    void PaintFlight(Graphics g, OzServerArrivalFlightDto flight, Rectangle rect, bool dragged)
+    void PaintFlight(DrawingContext dc, OzServerArrivalFlightDto flight, Rect rect, bool dragged)
     {
         var fdr = LocalFdr(flight.Callsign);
-        var callsignColour = TrackColour(fdr);
-        var stripText = Colours.GetColour(Colours.Identities.StripText);
+        var callsignBrush = VatSysColours.GetColour(TrackColour(fdr));
+        var stripText = VatSysColours.GetColour(Colours.Identities.StripText);
 
-        using (var background = new SolidBrush(Colours.GetColour(Colours.Identities.StripBackground)))
-            g.FillRectangle(background, rect);
-        using (var border = new Pen(dragged ? callsignColour : stripText, 2))
-            g.DrawRectangle(border, rect.X + 1, rect.Y + 1, rect.Width - 2, rect.Height - 2);
+        dc.DrawRectangle(VatSysColours.GetColour(Colours.Identities.StripBackground), null, rect);
+        // The 2 px border inside the strip's edge, as GDI's DrawRectangle with a 2 px pen drew it.
+        var border = new Rect(rect.X + 1, rect.Y + 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2));
+        dc.DrawRectangle(null, new Pen(dragged ? callsignBrush : stripText, 2), border);
 
         var (time, callsign, type, ops) = Columns(rect);
-        const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix
-                                      | TextFormatFlags.NoPadding;
 
         // OzServer's, or this client's own estimate while the record has none yet (pushed by a
         // plugin from before it sent one).
         if ((flight.Eta ?? (fdr != null ? FdrSync.LandingTime(fdr) : null)) is { } eta)
             // Invariant: ":" in a custom format is the culture's time separator, a "." on some.
-            TextRenderer.DrawText(g, eta.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), MMI.eurofont_winsml, time, stripText, flags);
+            DrawField(dc, eta.ToString("HH:mm", CultureInfo.InvariantCulture), VatSysFonts.WinSmall, time, stripText);
 
         var name = flight.Callsign.Length > 7 ? flight.Callsign.Substring(0, 7) : flight.Callsign;
-        TextRenderer.DrawText(g, name, MMI.eurofont_sml, callsign, callsignColour, flags);
+        DrawField(dc, name, VatSysFonts.Small, callsign, callsignBrush);
 
         if (!string.IsNullOrEmpty(flight.AircraftType))
         {
             var typeText = flight.AircraftType!.Length > 4 ? flight.AircraftType.Substring(0, 4) : flight.AircraftType;
-            TextRenderer.DrawText(g, $"{typeText}/{flight.AircraftWake}", MMI.eurofont_winsml, type, stripText, flags);
+            DrawField(dc, $"{typeText}/{flight.AircraftWake}", VatSysFonts.WinSmall, type, stripText);
         }
 
         // vatSys's own copy first: vatSys shares global ops across the network as they are typed,
@@ -475,17 +386,24 @@ sealed class ArrivalLadder : Control
             // spaces included, since a controller may pad a mark out to the end of the field. Only
             // if even that is too wide is it cut with an asterisk, as vatSys's TruncateField does.
             var opsFont = Measure(globalOps!, MMI.eurofont_winsml) <= ops.Width ? MMI.eurofont_winsml : MMI.eurofont_winverysml;
-            var opsText = TruncateToFit(globalOps!, opsFont, ops.Width);
-            TextRenderer.DrawText(g, opsText, opsFont, ops, stripText, flags);
+            DrawField(dc, TruncateToFit(globalOps!, opsFont, ops.Width), opsFont.Size, ops, stripText);
         }
+    }
+
+    // One field's text, vertically centred in its column, left-aligned, on whole pixels.
+    static void DrawField(DrawingContext dc, string text, double size, Rect column, Brush brush)
+    {
+        var formatted = Text(text, size, brush);
+        var y = Math.Round(column.Top + (column.Height - formatted.Height) / 2);
+        dc.DrawText(formatted, new Point(Math.Round(column.Left), y));
     }
 
     // vatSys's SelectBrush: the callsign in its track's jurisdiction colour, the strip text colour
     // without one.
-    static Color TrackColour(FDP2.FDR? fdr)
+    static Colours.Identities TrackColour(FDP2.FDR? fdr)
     {
         var track = fdr != null ? MMI.FindTrack(fdr) : null;
-        var identity = track?.State switch
+        return track?.State switch
         {
             MMI.HMIStates.NonJurisdiction => Colours.Identities.NonJurisdiction,
             MMI.HMIStates.Preactive => Colours.Identities.Preactive,
@@ -497,7 +415,6 @@ sealed class ArrivalLadder : Control
             MMI.HMIStates.GhostJurisdiction => Colours.Identities.GhostJurisdiction,
             _ => Colours.Identities.StripText
         };
-        return Colours.GetColour(identity);
     }
 
     static FDP2.FDR? LocalFdr(string callsign)
@@ -518,11 +435,11 @@ sealed class ArrivalLadder : Control
     // Where the dragged strip would land: the slot it covers, among the rows without it.
     int DropSlot(List<OzServerArrivalFlightDto?> rows)
     {
-        var slot = (int)Math.Round((_dragY + ScrollOffset - Padding.Top - RowHeight / 2.0) / RowPitch);
+        var slot = (int)Math.Round((_dragY - PadTop - RowHeight / 2.0) / RowPitch);
         return Math.Max(0, Math.Min(rows.Count, slot));
     }
 
-    (OzServerArrivalFlightDto? Flight, Rectangle Rect) HitTest(Point point)
+    (OzServerArrivalFlightDto? Flight, Rect Rect) HitTest(Point point)
     {
         var rows = Rows();
         for (var i = 0; i < rows.Count; i++)
@@ -531,42 +448,50 @@ sealed class ArrivalLadder : Control
             if (rect.Contains(point))
                 return (rows[i], rect);
         }
-        return (null, Rectangle.Empty);
+        return (null, Rect.Empty);
     }
 
-    protected override void OnMouseDown(MouseEventArgs e)
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseDown(e);
+        base.OnMouseLeftButtonDown(e);
+        // A click in the ops editor is the editor's own.
+        if (_opsEditor != null && _opsEditor.IsAncestorOf((DependencyObject)e.OriginalSource))
+            return;
+
         CloseOpsEditor();
-        var (flight, _) = HitTest(e.Location);
+        var position = e.GetPosition(this);
+        var (flight, _) = HitTest(position);
         _pressed = flight;
-        _pressPoint = e.Location;
+        _pressPoint = position;
         _dragging = false;
+        // Held from the press, so the release is seen even off the list.
+        if (flight != null)
+            CaptureMouse();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_pressed == null || e.Button != MouseButtons.Left)
+        if (_pressed == null || e.LeftButton != MouseButtonState.Pressed)
             return;
 
+        var position = e.GetPosition(this);
         if (!_dragging)
         {
             // Not while the FMP has the list: only they may move strips.
-            if (!_canMove || Math.Abs(e.Y - _pressPoint.Y) < DragThreshold)
+            if (!_canMove || Math.Abs(position.Y - _pressPoint.Y) < DragThreshold)
                 return;
             _dragging = true;
-            Capture = true;
             Cursor = Cursors.SizeNS;
         }
 
-        _dragY = e.Y;
-        Invalidate();
+        _dragY = position.Y;
+        InvalidateVisual();
     }
 
-    protected override void OnMouseUp(MouseEventArgs e)
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        base.OnMouseUp(e);
+        base.OnMouseLeftButtonUp(e);
         var pressed = _pressed;
 
         if (_dragging && pressed != null)
@@ -578,13 +503,14 @@ sealed class ArrivalLadder : Control
         EndDrag();
 
         // A click rather than a drag, on the field it started on.
-        var (flight, rect) = HitTest(e.Location);
+        var position = e.GetPosition(this);
+        var (flight, rect) = HitTest(position);
         if (flight == null || flight != pressed)
             return;
         var (_, callsign, _, ops) = Columns(rect);
-        if (callsign.Contains(e.Location))
-            OpenAircraftMenu(flight, e.Location);
-        else if (ops.Contains(e.Location))
+        if (callsign.Contains(position))
+            OpenAircraftMenu(flight, position);
+        else if (ops.Contains(position))
             OpenOpsEditor(flight, ops);
     }
 
@@ -592,9 +518,10 @@ sealed class ArrivalLadder : Control
     {
         _pressed = null;
         _dragging = false;
-        Capture = false;
-        Cursor = Cursors.Default;
-        Invalidate();
+        if (IsMouseCaptured)
+            ReleaseMouseCapture();
+        Cursor = null;
+        InvalidateVisual();
     }
 
     // Works out the strip's new place, shows it at once, and sends it. OzServer's answer (or the
@@ -635,7 +562,7 @@ sealed class ArrivalLadder : Control
         flight.SeqIndex = -1;
         for (var i = 0; i < _sequenced.Count; i++)
             _sequenced[i].SeqIndex = _sequenced.Count - 1 - i;
-        Invalidate();
+        InvalidateVisual();
 
         _window.RequestMove(flight.Callsign, seqIndex);
     }
@@ -643,7 +570,11 @@ sealed class ArrivalLadder : Control
     void OpenAircraftMenu(OzServerArrivalFlightDto flight, Point location)
     {
         if (LocalFdr(flight.Callsign) is { } fdr && MMI.FindTrack(fdr) is { } track)
-            MMI.OpenAircraftMenu(track, PointToScreen(location), false);
+        {
+            // Screen pixels, which are WPF units here: vatSys runs without DPI scaling.
+            var screen = PointToScreen(location);
+            MMI.OpenAircraftMenu(track, new System.Drawing.Point((int)screen.X, (int)screen.Y), false);
+        }
     }
 
     // The FDR's global ops limit, as vatSys's strip editor sets it (StripPanelDX, MaxLength 15).
@@ -654,7 +585,7 @@ sealed class ArrivalLadder : Control
     // global ops, only that this is a valid ATC connection (FDP2.SetGlobalOps), and shares the edit
     // across the network itself. Written to vatSys's FDR, the way vatSys's list does it, trimmed
     // and upper-cased.
-    void OpenOpsEditor(OzServerArrivalFlightDto flight, Rectangle ops)
+    void OpenOpsEditor(OzServerArrivalFlightDto flight, Rect ops)
     {
         // SetGlobalOps needs vatSys's own FDR. A flight on OzServer's list that this client has no
         // FDR for (out of range, or filed before it connected) cannot be edited from here.
@@ -662,19 +593,33 @@ sealed class ArrivalLadder : Control
         if (fdr == null)
             return;
 
-        var editor = new TextField
+        const double editorHeight = 20;
+        var editor = new TextBox
         {
-            Location = new Point(ops.Left, ops.Top + (ops.Height - 18) / 2),
-            Width = Math.Max(Measure(new string('W', GlobalOpsLength), MMI.eurofont_winverysml) + 6, ops.Width),
+            Width = Math.Max(Measure(new string('W', GlobalOpsLength), MMI.eurofont_winverysml) + 8, ops.Width),
+            Height = editorHeight,
             MaxLength = GlobalOpsLength,
-            TakesReturn = true,
             Text = fdr.GlobalOpData ?? "",
-            Font = MMI.eurofont_winverysml,
+            FontSize = VatSysFonts.WinVerySmall,
             CharacterCasing = CharacterCasing.Upper,
+            Padding = new Thickness(2, 0, 2, 0),
             Tag = flight.Callsign
         };
-        editor.OnReturn += (_, _) =>
+        SetLeft(editor, ops.Left);
+        SetTop(editor, ops.Top + Math.Round((ops.Height - editorHeight) / 2));
+
+        editor.KeyDown += (_, e) =>
         {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CloseOpsEditor();
+                return;
+            }
+            if (e.Key != Key.Return)
+                return;
+
+            e.Handled = true;
             var text = (editor.Text ?? "").Trim().ToUpperInvariant();
             CloseOpsEditor();
             if (!Network.ValidATC)
@@ -687,21 +632,27 @@ sealed class ArrivalLadder : Control
             {
                 FDP2.SetGlobalOps(fdr, text);
                 flight.GlobalOpData = text;
-                Invalidate();
+                InvalidateVisual();
             }
             catch (Exception ex)
             {
                 OzErrors.Add(new Exception($"Couldn't set {flight.Callsign}'s global ops: {ex.Message}", ex), "OzServer");
             }
         };
-        editor.Escape += (_, _) => CloseOpsEditor();
-        editor.LostFocus += (_, _) => BeginInvoke(new Action(CloseOpsEditor));
+        // Deferred, so a Return that closed the editor has finished with it first.
+        editor.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(new Action(CloseOpsEditor));
 
         _opsEditor = editor;
-        Controls.Add(editor);
-        editor.BringToFront();
-        editor.Focus();
-        Invalidate();
+        Children.Add(editor);
+        InvalidateVisual();
+        // Once it is laid out: a control that is not yet part of the visual tree cannot take focus.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!ReferenceEquals(_opsEditor, editor))
+                return;
+            editor.Focus();
+            editor.CaretIndex = editor.Text.Length;
+        }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
     void CloseOpsEditor()
@@ -710,87 +661,7 @@ sealed class ArrivalLadder : Control
         if (editor == null)
             return;
         _opsEditor = null;
-        Controls.Remove(editor);
-        editor.Dispose();
-        Invalidate();
-    }
-
-    // The wheel reaches the control under focus, which is usually this one; the window owns the
-    // scroll bar.
-    public event Action<int>? WheelScrolled;
-
-    protected override void OnMouseWheel(MouseEventArgs e)
-    {
-        base.OnMouseWheel(e);
-        if (e.Delta != 0)
-            WheelScrolled?.Invoke(e.Delta);
-    }
-}
-
-// One badge above the list: a flat block of colour with its text centred, in vatSys's window font.
-// A real control rather than something painted into the title bar, so the hover is WinForms' own
-// tooltip and holds steady anywhere over it.
-sealed class ArrivalBadge : Control
-{
-    public ArrivalBadge()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Font = MMI.eurofont_winsml;
-    }
-
-    const TextFormatFlags Flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
-                                  | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-
-    // The text in the window font, or a smaller size of it when the badge is too narrow (a third of
-    // a narrow list). Rebuilt only when the text or width changes.
-    Font? _fitted;
-    string? _fittedFor;
-
-    public void Set(string text, Color back, Color fore)
-    {
-        if (Text == text && BackColor == back && ForeColor == fore)
-            return;
-        Text = text;
-        BackColor = back;
-        ForeColor = fore;
-        Invalidate();
-    }
-
-    Font Fitted()
-    {
-        var key = $"{Text}|{ClientSize.Width}|{ClientSize.Height}";
-        if (_fitted != null && _fittedFor == key)
-            return _fitted;
-
-        if (_fitted != null && !ReferenceEquals(_fitted, Font))
-            _fitted.Dispose();
-        _fitted = Font;
-        for (var size = Font.Size; size >= 6f; size -= 0.5f)
-        {
-            var candidate = ReferenceEquals(_fitted, Font) && size == Font.Size ? Font : new Font(Font.FontFamily, size, Font.Style);
-            var measured = TextRenderer.MeasureText(Text, candidate, Size.Empty, Flags);
-            if (measured.Width <= ClientSize.Width - 4 && measured.Height <= ClientSize.Height)
-            {
-                _fitted = candidate;
-                break;
-            }
-            if (!ReferenceEquals(candidate, Font))
-                candidate.Dispose();
-        }
-        _fittedFor = key;
-        return _fitted;
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.Clear(BackColor);
-        TextRenderer.DrawText(e.Graphics, Text, Fitted(), ClientRectangle, ForeColor, Flags | TextFormatFlags.EndEllipsis);
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing && _fitted != null && !ReferenceEquals(_fitted, Font))
-            _fitted.Dispose();
-        base.Dispose(disposing);
+        Children.Remove(editor);
+        InvalidateVisual();
     }
 }

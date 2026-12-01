@@ -15,6 +15,8 @@
         <Nullable>enable</Nullable>
         <LangVersion>latest</LangVersion>
         <PlatformTarget>x86</PlatformTarget>
+        <!-- The windows' content is WPF, from 0.3.8 - see the plugin's csproj. -->
+        <UseWPF>true</UseWPF>
         <AssemblyName>OzServerPlugin</AssemblyName>
         <RootNamespace>OzServerPlugin</RootNamespace>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -29,7 +31,11 @@
         <Compile Include="$(PluginSource)\OzServerPlugin\**\*.cs"
                  Exclude="$(PluginSource)\OzServerPlugin\obj\**;$(PluginSource)\OzServerPlugin\bin\**;$(PluginSource)\OzServerPlugin\Secrets.cs;$(PluginSource)\OzServerPlugin\OzServerSettings.cs;$(PluginSource)\OzServerPlugin\ActionLog.cs"
                  LinkBase="Plugin" />
+        <Page Include="$(PluginSource)\OzServerPlugin\**\*.xaml"
+              Exclude="$(PluginSource)\OzServerPlugin\obj\**;$(PluginSource)\OzServerPlugin\bin\**"
+              LinkBase="Plugin" />
         <Reference Include="vatSys"><HintPath>$(VatSysPath)\bin\vatSys.exe</HintPath><Private>False</Private></Reference>
+        <!-- Releases before 0.3.8 drew their windows with vatSys's WinForms controls. -->
         <Reference Include="VATSYSControls"><HintPath>$(VatSysPath)\bin\VATSYSControls.dll</HintPath><Private>False</Private></Reference>
         <Reference Include="Newtonsoft.Json"><HintPath>$(VatSysPath)\bin\Newtonsoft.Json.dll</HintPath><Private>False</Private></Reference>
         <Reference Include="RossCarlson.Vatsim.Network"><HintPath>$(VatSysPath)\bin\RossCarlson.Vatsim.Network.dll</HintPath><Private>False</Private></Reference>
@@ -39,6 +45,12 @@
         <Reference Include="System.Drawing" />
         <Reference Include="System.Net.Http" />
         <Reference Include="System.Windows.Forms" />
+        <Reference Include="WindowsFormsIntegration" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- UseWPF leaves System.IO out of the implicit usings, which earlier releases' source relies on. -->
+        <Using Include="System.IO" />
     </ItemGroup>
 
 </Project>

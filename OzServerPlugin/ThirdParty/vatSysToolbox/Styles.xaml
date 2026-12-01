@@ -1,0 +1,622 @@
+﻿<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:converters="clr-namespace:vatSysToolbox.Converters"
+    xmlns:local="clr-namespace:vatSysToolbox"
+    xmlns:controls="clr-namespace:vatSysToolbox.Controls">
+
+    <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+    <converters:DirectionToRotationAngleConverter x:Key="DirectionToRotationAngleConverter"/>
+    <converters:FontSizeToLineHeightConverter x:Key="FontSizeToLineHeightConverter"/>
+
+    <Style TargetType="Window">
+        <Setter Property="UseLayoutRounding" Value="True" />
+    </Style>
+
+    <Style TargetType="UserControl">
+        <Setter Property="UseLayoutRounding" Value="True" />
+    </Style>
+
+    <!-- Global Styles -->
+    <Style x:Key="ControlBaseStyle" TargetType="{x:Type Control}">
+        <Setter Property="Background" Value="{local:VatSysColour WindowBackground}"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour GenericText}"/>
+        <Setter Property="FontFamily" Value="{x:Static local:VatSysFont.Family}" />
+        <Setter Property="FontSize" Value="{x:Static local:VatSysFont.Size}" />
+        <Setter Property="FontWeight" Value="{x:Static local:VatSysFont.Weight}"/>
+    </Style>
+
+    <Style x:Key="TextBaseStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{x:Static local:VatSysFont.Family}" />
+        <Setter Property="FontSize" Value="{x:Static local:VatSysFont.Size}" />
+        <Setter Property="FontWeight" Value="{x:Static local:VatSysFont.Weight}"/>
+        <Setter Property="VerticalAlignment" Value="Center" />
+
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="LineHeight" Value="{Binding Source={x:Static local:VatSysFont.Size}, Converter={StaticResource FontSizeToLineHeightConverter}}" />
+    </Style>
+
+    <Style x:Key="GenericTextStyle" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource TextBaseStyle}">
+        <Setter Property="Foreground" Value="{local:VatSysColour GenericText}" />
+    </Style>
+
+    <Style x:Key="InteractiveTextStyle" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource TextBaseStyle}">
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}" />
+    </Style>
+
+    <!-- Button Styling -->
+    <!--
+        The text of a button. The TextBlock that shows string content does not inherit TextWrapping from the button.
+        Thus, the button template sets this style on that TextBlock.
+    -->
+    <Style x:Key="ButtonTextStyle" TargetType="{x:Type TextBlock}">
+        <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <ControlTemplate x:Key="RaisedButtonTemplate" TargetType="{x:Type ButtonBase}">
+        <Border Background="{TemplateBinding Background}">
+            <controls:BeveledBorder
+                BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                BevelType="Raised">
+                <Border Background="{TemplateBinding Background}">
+                    <ContentPresenter
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}">
+                        <ContentPresenter.Resources>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ButtonTextStyle}" />
+                        </ContentPresenter.Resources>
+                    </ContentPresenter>
+                </Border>
+            </controls:BeveledBorder>
+        </Border>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="SunkenButtonTemplate" TargetType="{x:Type ButtonBase}">
+        <Border Background="{TemplateBinding Background}">
+            <controls:BeveledBorder
+                BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                BevelType="Sunken">
+                <Border Background="{TemplateBinding Background}">
+                    <ContentPresenter
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}">
+                        <ContentPresenter.Resources>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource ButtonTextStyle}" />
+                        </ContentPresenter.Resources>
+                    </ContentPresenter>
+                </Border>
+            </controls:BeveledBorder>
+        </Border>
+    </ControlTemplate>
+
+    <Style x:Key="ButtonBaseStyle" TargetType="{x:Type ButtonBase}" BasedOn="{StaticResource ControlBaseStyle}">
+
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+
+        <Setter Property="TextBlock.LineStackingStrategy" Value="BlockLineHeight"/>
+        <Setter Property="TextBlock.LineHeight" Value="{Binding Source={x:Static local:VatSysFont.Size}, Converter={StaticResource FontSizeToLineHeightConverter}}" />
+        <Setter Property="TextBlock.TextAlignment" Value="Center" />
+
+        <Setter Property="Template" Value="{StaticResource RaisedButtonTemplate}" />
+
+        <!-- vatSys does not show a focus rectangle on a button that has the keyboard focus -->
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+
+        <Style.Triggers>
+            <Trigger Property="IsPressed" Value="True">
+                <!-- vatSys uses this colour for the background of a pressed button -->
+                <Setter Property="Background" Value="{local:VatSysColour WindowButtonDepressed}" />
+                <Setter Property="Template" Value="{StaticResource SunkenButtonTemplate}" />
+            </Trigger>
+
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{local:VatSysColour NonInteractiveText}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- A toggle button that is on looks the same as a pressed button -->
+    <Style x:Key="ToggleButtonBaseStyle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource ButtonBaseStyle}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{local:VatSysColour WindowButtonDepressed}" />
+                <Setter Property="Template" Value="{StaticResource SunkenButtonTemplate}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- TextBox -->
+    <Style x:Key="TextBoxBaseStyle" TargetType="TextBox">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="TextWrapping" Value="NoWrap"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}"/>
+        <Setter Property="FontFamily" Value="{x:Static local:VatSysFont.Family}"/>
+        <Setter Property="FontSize" Value="{x:Static local:VatSysFont.Size}"/>
+        <Setter Property="FontWeight" Value="{x:Static local:VatSysFont.Weight}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Grid>
+                        <controls:BeveledBorder BorderThickness="{x:Static controls:Bevel.BorderThickness}" BevelType="Sunken">
+                            <ScrollViewer x:Name="PART_ContentHost" />
+                        </controls:BeveledBorder>
+
+                        <!--
+                            vatSys draws this outline around a text field that has the keyboard focus. The negative
+                            margin puts the outline outside the text field, so that it does not cover the bevel.
+                        -->
+                        <Border
+                            x:Name="FocusOutline"
+                            Margin="-2"
+                            BorderThickness="2"
+                            BorderBrush="{local:VatSysColour HighlightedText}"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                    </Grid>
+
+                    <ControlTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsKeyboardFocused" Value="True" />
+                                <Condition Property="IsReadOnly" Value="False" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="FocusOutline" Property="Visibility" Value="Visible" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{local:VatSysColour GenericText}"/>
+                <Setter Property="Opacity" Value="1"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style TargetType="TextBox" BasedOn="{StaticResource TextBoxBaseStyle}" />
+
+    <!-- PasswordBox -->
+    <Style TargetType="PasswordBox">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}"/>
+        <Setter Property="FontFamily" Value="{x:Static local:VatSysFont.Family}"/>
+        <Setter Property="FontSize" Value="{x:Static local:VatSysFont.Size}"/>
+        <Setter Property="FontWeight" Value="{x:Static local:VatSysFont.Weight}"/>
+        <Setter Property="PasswordChar" Value="*"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <controls:BeveledBorder BorderThickness="{x:Static controls:Bevel.BorderThickness}" BevelType="Sunken">
+                        <ScrollViewer x:Name="PART_ContentHost" />
+                    </controls:BeveledBorder>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{local:VatSysColour GenericText}"/>
+                <Setter Property="Opacity" Value="1"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- ComboBox Button -->
+    <ControlTemplate x:Key="ComboBoxToggleButton" TargetType="{x:Type ToggleButton}">
+        <Border Background="{local:VatSysColour WindowBackground}">
+            <controls:BeveledBorder
+                x:Name="Border"
+                BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                BevelType="Raised" />
+        </Border>
+
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Border" Property="BevelType" Value="Sunken"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <!-- ComboBox -->
+    <Style x:Key="{x:Type ComboBox}" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource ControlBaseStyle}">
+        <Setter Property="SnapsToDevicePixels" Value="true"/>
+        <Setter Property="OverridesDefaultStyle" Value="true"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="ScrollViewer.CanContentScroll" Value="true"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ComboBox}">
+                    <Grid>
+                        <ToggleButton
+                            Name="ToggleButton"
+                            Template="{StaticResource ComboBoxToggleButton}"
+                            Focusable="false"
+                            IsChecked="{Binding Path=IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}"
+                            ClickMode="Press" />
+
+                        <ContentPresenter
+                            Name="ContentSite"
+                            IsHitTestVisible="False"
+                            Content="{TemplateBinding SelectionBoxItem}"
+                            ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                            ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center" />
+
+                        <Popup
+                            Name="Popup"
+                            Placement="Bottom"
+                            IsOpen="{TemplateBinding IsDropDownOpen}"
+                            Focusable="False"
+                            PopupAnimation="None">
+                            <Border Background="{local:VatSysColour WindowBackground}">
+                                <controls:BeveledBorder BevelType="Raised" BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                                    <Grid
+                                    Name="DropDown"
+                                    SnapsToDevicePixels="True"
+                                    MinWidth="{TemplateBinding ActualWidth}"
+                                    MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                    Background="{local:VatSysColour WindowBackground}">
+                                        <ScrollViewer SnapsToDevicePixels="True">
+                                            <ItemsPresenter />
+                                        </ScrollViewer>
+                                    </Grid>
+                                </controls:BeveledBorder>
+                            </Border>
+                        </Popup>
+                    </Grid>
+
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="false">
+                            <Setter Property="Foreground" Value="{local:VatSysColour NonInteractiveText}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ComboBox Item -->
+    <Style x:Key="{x:Type ComboBoxItem}" TargetType="{x:Type ComboBoxItem}" BasedOn="{StaticResource ControlBaseStyle}">
+        <Setter Property="SnapsToDevicePixels" Value="true"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}"/>
+        <Setter Property="OverridesDefaultStyle" Value="true"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+                    <Border
+                        Name="Border"
+                        SnapsToDevicePixels="true"
+                        Padding="2,0,2,0">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+
+                        <!-- TODO: Separate color for combobox hover -->
+                        <Trigger Property="IsHighlighted" Value="true">
+                            <Setter TargetName="Border" Property="Background" Value="{x:Static controls:Bevel.DarkBrush}"/>
+                        </Trigger>
+
+                        <Trigger Property="IsEnabled" Value="false">
+                            <Setter Property="Foreground" Value="{local:VatSysColour NonInteractiveText}"/>
+                        </Trigger>
+
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Context Menu -->
+    <Style TargetType="{x:Type ContextMenu}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="HasDropShadow" Value="False"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <Border Background="{local:VatSysColour WindowBackground}">
+                        <controls:BeveledBorder
+                            BevelType="Raised"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                            <StackPanel
+                                Background="{local:VatSysColour WindowBackground}"
+                                IsItemsHost="True" />
+                        </controls:BeveledBorder>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Context Menu Item -->
+    <Style TargetType="{x:Type MenuItem}">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{local:VatSysColour InteractiveText}"/>
+        <Setter Property="FontFamily" Value="{x:Static local:VatSysFont.Family}"/>
+        <Setter Property="FontSize" Value="{x:Static local:VatSysFont.Size}"/>
+        <Setter Property="FontWeight" Value="{x:Static local:VatSysFont.Weight}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type MenuItem}">
+                    <Grid Background="Transparent">
+
+                        <!-- Beveled border (hidden by default) -->
+                        <controls:BeveledBorder
+                            x:Name="BevelBorder"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                            BevelType="Raised"
+                            Visibility="Hidden">
+                            <Border x:Name="BevelBackground" Background="{local:VatSysColour WindowBackground}" />
+                        </controls:BeveledBorder>
+
+                        <!-- Content area -->
+                        <Border Padding="{x:Static controls:Bevel.BorderThickness}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <ContentPresenter
+                                    Grid.Column="0"
+                                    ContentSource="Header"
+                                    VerticalAlignment="Center" />
+
+                                <controls:Chevron
+                                    Grid.Column="1"
+                                    Direction="Right"
+                                    Margin="8,0,4,0"
+                                    Visibility="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=HasItems, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Popup for submenu items -->
+                        <Popup
+                            Placement="Right"
+                            IsOpen="{TemplateBinding IsSubmenuOpen}"
+                            Focusable="False">
+                            <Border Background="{local:VatSysColour WindowBackground}">
+                                <controls:BeveledBorder
+                                    BevelType="Raised"
+                                    BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                                    <StackPanel
+                                        Background="{local:VatSysColour WindowBackground}"
+                                        IsItemsHost="True" />
+                                </controls:BeveledBorder>
+                            </Border>
+                        </Popup>
+                    </Grid>
+
+                    <ControlTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                                <Condition Property="HasItems" Value="True"/>
+                            </MultiTrigger.Conditions>
+                            <Setter Property="IsSubmenuOpen" Value="True"/>
+                        </MultiTrigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="BevelBorder" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <!-- vatSys shows a checked menu item with a sunken border and these colours -->
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="BevelBorder" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="BevelBorder" Property="BevelType" Value="Sunken"/>
+                            <Setter TargetName="BevelBackground" Property="Background" Value="{local:VatSysColour WindowButtonSelected}"/>
+                            <Setter Property="Foreground" Value="{local:VatSysColour WindowBackground}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{local:VatSysColour GenericText}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+
+    <!-- Slider -->
+    <Style TargetType="{x:Type Slider}" BasedOn="{StaticResource ControlBaseStyle}">
+        <Setter Property="SnapsToDevicePixels" Value="true"/>
+        <Setter Property="OverridesDefaultStyle" Value="true"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid>
+                        <!-- Single sunken border containing the entire track -->
+                        <controls:BeveledBorder
+                            Height="12"
+                            BevelType="Sunken"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                            <Border Background="{local:VatSysColour InteractiveText}" />
+                        </controls:BeveledBorder>
+
+                        <!-- Track positioned over the background -->
+                        <Track x:Name="PART_Track" VerticalAlignment="Center">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton
+                                    Style="{x:Null}"
+                                    Command="Slider.DecreaseLarge">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Rectangle Fill="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.DecreaseRepeatButton>
+
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="{x:Type Thumb}">
+                                            <Grid Width="32" Height="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Left half of thumb -->
+                                                <Grid Grid.Column="0" Background="{local:VatSysColour WindowBackground}">
+                                                    <controls:BeveledBorder
+                                                        BevelType="Raised"
+                                                        BorderThickness="{x:Static controls:Bevel.BorderThickness}" />
+                                                </Grid>
+
+                                                <!-- Right half of thumb -->
+                                                <Grid Grid.Column="1" Background="{local:VatSysColour WindowBackground}">
+                                                    <controls:BeveledBorder
+                                                        BevelType="Raised"
+                                                        BorderThickness="{x:Static controls:Bevel.BorderThickness}" />
+                                                </Grid>
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton
+                                    Style="{x:Null}"
+                                    Command="Slider.IncreaseLarge">
+                                    <RepeatButton.Template>
+                                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                                            <Rectangle Fill="Transparent" />
+                                        </ControlTemplate>
+                                    </RepeatButton.Template>
+                                </RepeatButton>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ListBox -->
+    <Style TargetType="{x:Type ListBox}" BasedOn="{StaticResource ControlBaseStyle}">
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden"/>
+        <Setter Property="ScrollViewer.CanContentScroll" Value="true"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ListBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="21"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Content area with sunken border -->
+                        <controls:BeveledBorder
+                            Grid.Column="0"
+                            BevelType="Sunken"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                            Margin="0,0,1,0">
+                            <ScrollViewer
+                                x:Name="PART_ScrollViewer"
+                                Focusable="false"
+                                HorizontalScrollBarVisibility="Hidden"
+                                VerticalScrollBarVisibility="Hidden"
+                                CanContentScroll="True">
+                                <ItemsPresenter />
+                            </ScrollViewer>
+                        </controls:BeveledBorder>
+
+                        <!-- Custom external scrollbar -->
+                        <controls:CustomScrollBar
+                            Grid.Column="1"
+                            Margin="1,0,0,0"
+                            ScrollViewer="{Binding ElementName=PART_ScrollViewer}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ListBoxItem -->
+    <Style TargetType="{x:Type ListBoxItem}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                    <ContentPresenter />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ScrollViewer with external CustomScrollBar -->
+    <Style x:Key="CustomScrollViewerStyle" TargetType="{x:Type ScrollViewer}" BasedOn="{StaticResource ControlBaseStyle}">
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="VerticalScrollBarVisibility" Value="Hidden"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ScrollViewer}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="21"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Content area with sunken border -->
+                        <controls:BeveledBorder
+                            Grid.Column="0"
+                            BevelType="Sunken"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}"
+                            Margin="0,0,1,0">
+                            <ScrollViewer
+                                x:Name="PART_InternalScrollViewer"
+                                Focusable="false"
+                                HorizontalScrollBarVisibility="Hidden"
+                                VerticalScrollBarVisibility="Hidden">
+                                <ContentPresenter />
+                            </ScrollViewer>
+                        </controls:BeveledBorder>
+
+                        <!-- Custom external scrollbar -->
+                        <controls:CustomScrollBar
+                            Grid.Column="1"
+                            Margin="1,0,0,0"
+                            ScrollViewer="{Binding ElementName=PART_InternalScrollViewer}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

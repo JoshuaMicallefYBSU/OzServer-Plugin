@@ -19,6 +19,8 @@
         <Nullable>enable</Nullable>
         <LangVersion>latest</LangVersion>
         <PlatformTarget>x86</PlatformTarget>
+        <!-- The windows' content is WPF - see the plugin's csproj. -->
+        <UseWPF>true</UseWPF>
         <AssemblyName>WindowShots</AssemblyName>
         <RootNamespace>OzServerPlugin</RootNamespace>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -32,8 +34,11 @@
         <Compile Include="..\..\OzServerPlugin\**\*.cs"
                  Exclude="..\..\OzServerPlugin\obj\**;..\..\OzServerPlugin\bin\**;..\..\OzServerPlugin\Secrets.cs;..\..\OzServerPlugin\OzServerSettings.cs;..\..\OzServerPlugin\ActionLog.cs"
                  LinkBase="Plugin" />
+        <!-- The windows' WPF views, compiled here as they are in the plugin. -->
+        <Page Include="..\..\OzServerPlugin\**\*.xaml"
+              Exclude="..\..\OzServerPlugin\obj\**;..\..\OzServerPlugin\bin\**"
+              LinkBase="Plugin" />
         <Reference Include="vatSys"><HintPath>$(VatSysPath)\bin\vatSys.exe</HintPath><Private>False</Private></Reference>
-        <Reference Include="VATSYSControls"><HintPath>$(VatSysPath)\bin\VATSYSControls.dll</HintPath><Private>False</Private></Reference>
         <Reference Include="Newtonsoft.Json"><HintPath>$(VatSysPath)\bin\Newtonsoft.Json.dll</HintPath><Private>False</Private></Reference>
         <Reference Include="RossCarlson.Vatsim.Network"><HintPath>$(VatSysPath)\bin\RossCarlson.Vatsim.Network.dll</HintPath><Private>False</Private></Reference>
         <Reference Include="System.IO.Compression" />
@@ -43,6 +48,12 @@
         <Reference Include="System.Drawing" />
         <Reference Include="System.Net.Http" />
         <Reference Include="System.Windows.Forms" />
+        <Reference Include="WindowsFormsIntegration" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- UseWPF leaves System.IO out of the implicit usings (its Path collides with WPF's). -->
+        <Using Include="System.IO" />
     </ItemGroup>
 
 </Project>

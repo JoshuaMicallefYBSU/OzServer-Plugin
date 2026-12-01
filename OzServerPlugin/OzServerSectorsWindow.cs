@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using OzServerPlugin.Wpf;
 using vatsys;
-using ScrollBar = VATSYSControls.ScrollBar;
+using Visibility = System.Windows.Visibility;
+using WpfButton = System.Windows.Controls.Button;
+using ToggleButton = System.Windows.Controls.Primitives.ToggleButton;
 
 namespace OzServerPlugin;
 
@@ -27,7 +29,11 @@ namespace OzServerPlugin;
 // AfvSectorClaimer) whether or not this window is open. Requests and the controlled snapshot
 // arrive with the tracker's sync, which this window triggers every 2s while visible: another
 // controller's actions have no local signal.
-public class OzServerSectorsWindow : BaseForm
+//
+// vatSys's window frame around a WPF SectorsWindowView. The three lists are SectorTrees, whose
+// SectorNodes keep WinForms TreeNode's shape, so the logic below reads as it did on the WinForms
+// TreeView it was first written against.
+public class OzServerSectorsWindow : WpfForm
 {
     const string NoRequestsFromMe = "No incoming requests";
     const string NoRequestsByMe = "No outgoing requests";
@@ -59,7 +65,7 @@ public class OzServerSectorsWindow : BaseForm
     // the arrow - see LeafText.
     const string BlankPrefix = "  ";
 
-    // Marks a TreeNode as a group header rather than a selectable leaf, whichever tree it is in
+    // Marks a SectorNode as a group header rather than a selectable leaf, whichever tree it is in
     // and whatever that tree's leaves carry (a Sector in Owned/Available, a SectorChangeRequest in
     // Requested Changes).
     static readonly object CategoryTag = new();
@@ -85,25 +91,6 @@ public class OzServerSectorsWindow : BaseForm
     readonly OzServerOwnershipTracker _tracker;
     readonly System.Windows.Forms.Timer _pollTimer;
     bool _hasOwnedSnapshot;
-    // RestoreExpandedAndSelection calls Expand while a Populate* method is rebuilding a tree, and
-    // TreeView raises AfterExpand for those calls too. Suppresses the scrollbar side effects until
-    // the rebuild has restored the state in full.
-    bool _rebuildingTree;
-    // Set while ToggleNodeExpansion is expanding or collapsing a node - see the
-    // AfterExpandCollapse handlers.
-    bool _suspendScrollSync;
-    // See SetScrollBarValue.
-    bool _syncingScrollBar;
-    // Which nodes are expanded, tracked in managed memory. TreeNode.IsExpanded is a TVM_GETITEM
-    // round trip to the native control per call, and CountVisibleNodes and CaptureExpanded would
-    // ask it of every node - on every expand, in CountVisibleNodes' case. Maintained from the
-    // AfterExpand/AfterCollapse handlers, at one such call per event.
-    readonly HashSet<TreeNode> _expandedNodes = new();
-    // Last content height each scrollbar was configured for - see ConfigureCurrScrollbar.
-    int _currContentHeight = -1;
-    int _availContentHeight = -1;
-    int _requestedContentHeight = -1;
-    bool _allowTreeToggle;
     // Signature of each tree as last built, so an unchanged tree is not cleared and recreated. The
     // lists are refreshed on every poll and every network-controller change, and an unconditional
     // rebuild makes the rows twitch.
@@ -118,13 +105,12 @@ public class OzServerSectorsWindow : BaseForm
     readonly Dictionary<string, bool> _availabilityCache = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, NetworkATC?> _displayControllerCache = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, HashSet<string>> _staffedCoveredCache = new(StringComparer.OrdinalIgnoreCase);
-    // One canonical TreeNode per sector per populate pass, cloned wherever that sector appears
+    // One canonical SectorNode per sector per populate pass, cloned wherever that sector appears
     // again: as its own top-level row and under each primary that covers it (Available), or under
-    // two owned primaries whose groupings overlap (Owned). TreeNode.Clone is a managed deep copy
-    // with no native calls, where rebuilding the subtree re-walks SectorGroupings for every
-    // placement. Cleared at the top of the matching Populate* method.
-    readonly Dictionary<string, TreeNode> _ownedNodeCache = new(StringComparer.OrdinalIgnoreCase);
-    readonly Dictionary<string, TreeNode?> _availableNodeCache = new(StringComparer.OrdinalIgnoreCase);
+    // two owned primaries whose groupings overlap (Owned). SectorNode.Clone is a plain deep copy,
+    // where rebuilding the subtree re-walks SectorGroupings for every placement. Cleared at the top of the matching Populate* method.
+    readonly Dictionary<string, SectorNode> _ownedNodeCache = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, SectorNode?> _availableNodeCache = new(StringComparer.OrdinalIgnoreCase);
     // Names in _controlledSnapshot as a set - see IsOwnedByAnotherController.
     readonly HashSet<string> _controlledNames = new(StringComparer.OrdinalIgnoreCase);
     // The sectors OzServer records as someone else's, as of the tracker's last sync - see
@@ -152,31 +138,18 @@ public class OzServerSectorsWindow : BaseForm
     readonly RequestedSectorOverlay _overlay;
     bool _applyRunning;
 
-    readonly TableLayoutPanel _tableLayoutPanel1;
-    readonly TextLabel _currentSectorsLabel;
-    readonly TextLabel _requestedChangesLabel;
-    readonly GenericButton _arrowButton;
-    readonly TextLabel _testingNotice;
-    readonly ToggleGenericButton _availableModeButton;
-    readonly ToggleGenericButton _controlledModeButton;
+    // The WPF content (SectorsWindowView), and the parts of it this class drives, under the names
+    // the WinForms controls had.
+    readonly SectorsWindowView _view;
+    readonly WpfButton _arrowButton;
+    readonly ToggleButton _availableModeButton;
+    readonly ToggleButton _controlledModeButton;
     // The window's two action buttons, under Planned Changes - see UpdateActionButtons.
-    readonly GenericButton _acceptButton;
-    readonly GenericButton _rejectButton;
-    readonly FlowLayoutPanel _requestActionsPanel;
-    readonly FlowLayoutPanel _sectorListModePanel;
-    readonly FlowLayoutPanel _currSectorsFlowPanel;
-    readonly FlowLayoutPanel _addRemoveLayoutPanel;
-    readonly FlowLayoutPanel _requestedListRow;
-    readonly InsetPanel _currInsetPanel;
-    readonly InsetPanel _availInsetPanel;
-    readonly InsetPanel _requestedInsetPanel;
-    readonly ScrollBar _currScrollBar;
-    readonly ScrollBar _availScrollBar;
-    readonly ScrollBar _requestedScrollBar;
-    readonly TreeViewEx _availSectorsView;
-    readonly TreeViewEx _currSectorsView;
-    readonly TreeViewEx _requestedChangesView;
-    readonly FlowLayoutPanel _requestedChangesPanel;
+    readonly WpfButton _acceptButton;
+    readonly WpfButton _rejectButton;
+    readonly SectorTree _availSectorsView;
+    readonly SectorTree _currSectorsView;
+    readonly SectorTree _requestedChangesView;
 
     // Suffixed with the connected server (see UpdateTitleForServer), so a SweatBox session cannot
     // be mistaken for the live network. Carries the running plugin version, so a controller (and
@@ -211,378 +184,46 @@ public class OzServerSectorsWindow : BaseForm
         MiddleClickClose = false;
         HasCloseButton = true;
         HideOnClose = true;
-        Resizeable = false;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
         StartPosition = FormStartPosition.CenterParent;
-        // The height is set again by LayoutTestingNotice, to end just under the testing notice.
-        ClientSize = new Size(930, 480);
-        BackColor = Colours.GetColour(Colours.Identities.WindowBackground);
 
-        _availSectorsView = new SectorTreeView
-        {
-            BorderStyle = BorderStyle.None,
-            DrawMode = TreeViewDrawMode.OwnerDrawText,
-            HideSelection = false,
-            Location = new Point(2, 2),
-            Name = "availSectorsView",
-            ShowLines = false,
-            ShowNodeToolTips = true,
-            ShowPlusMinus = false,
-            ShowRootLines = false,
-            Size = new Size(265, 330),
-            TabIndex = 4,
-            BackColor = Colours.GetColour(Colours.Identities.WindowBackground),
-            ForeColor = Colours.GetColour(Colours.Identities.InteractiveText)
-        };
-        _availSectorsView.DrawNode += SectorsView_DrawNode;
-        _availSectorsView.BeforeSelect += TreeView_BeforeSelect;
-        _availSectorsView.NodeMouseClick += TreeView_NodeMouseClick;
-        _availSectorsView.MouseWheel += AvailSectorsView_MouseWheel;
-        _availSectorsView.AfterSelect += AvailSectorsView_AfterSelect;
-        _availSectorsView.BeforeCollapse += TreeView_BeforeMouseExpandCollapse;
-        _availSectorsView.BeforeExpand += TreeView_BeforeMouseExpandCollapse;
-        _availSectorsView.AfterCollapse += AvailSectorsView_AfterExpandCollapse;
-        _availSectorsView.AfterExpand += AvailSectorsView_AfterExpandCollapse;
+        _view = new SectorsWindowView();
+        _currSectorsView = _view.OwnedTree;
+        _availSectorsView = _view.AvailableTree;
+        _requestedChangesView = _view.RequestedTree;
+        _arrowButton = _view.ArrowButton;
+        _acceptButton = _view.AcceptButton;
+        _rejectButton = _view.RejectButton;
+        _availableModeButton = _view.AvailableModeButton;
+        _controlledModeButton = _view.ControlledModeButton;
 
-        _currSectorsView = new SectorTreeView
+        foreach (var tree in new[] { _currSectorsView, _availSectorsView, _requestedChangesView })
         {
-            BorderStyle = BorderStyle.None,
-            DrawMode = TreeViewDrawMode.OwnerDrawText,
-            HideSelection = false,
-            Location = new Point(2, 2),
-            Name = "currSectorsView",
-            ShowLines = false,
-            ShowNodeToolTips = true,
-            ShowPlusMinus = false,
-            ShowRootLines = false,
-            Size = new Size(265, 330),
-            TabIndex = 5,
-            BackColor = Colours.GetColour(Colours.Identities.WindowBackground),
-            ForeColor = Colours.GetColour(Colours.Identities.InteractiveText)
-        };
-        _currSectorsView.DrawNode += SectorsView_DrawNode;
-        _currSectorsView.BeforeSelect += TreeView_BeforeSelect;
-        _currSectorsView.NodeMouseClick += TreeView_NodeMouseClick;
-        _currSectorsView.MouseWheel += CurrSectorsView_MouseWheel;
+            tree.CanSelect = CanSelectNode;
+            tree.IsFlagged = node => IsStagedNode(node) || IsFlashingHeading(node);
+            tree.NodeMouseClick += TreeView_NodeMouseClick;
+        }
         _currSectorsView.AfterSelect += CurrSectorsView_AfterSelect;
-        _currSectorsView.BeforeCollapse += TreeView_BeforeMouseExpandCollapse;
-        _currSectorsView.BeforeExpand += TreeView_BeforeMouseExpandCollapse;
-        _currSectorsView.AfterCollapse += CurrSectorsView_AfterExpandCollapse;
-        _currSectorsView.AfterExpand += CurrSectorsView_AfterExpandCollapse;
-
-        _requestedChangesView = new SectorTreeView
-        {
-            BorderStyle = BorderStyle.None,
-            // No CheckBoxes: accepting is driven by the selection (see GetRequestsToAccept), and
-            // TreeView's CheckBoxes is all-or-nothing, so headers and outgoing rows would carry a
-            // checkbox that does nothing.
-            DrawMode = TreeViewDrawMode.OwnerDrawText,
-            HideSelection = false,
-            Location = new Point(2, 2),
-            Name = "requestedChangesView",
-            ShowLines = false,
-            ShowNodeToolTips = true,
-            ShowPlusMinus = false,
-            ShowRootLines = false,
-            Size = new Size(265, 255),
-            TabIndex = 21,
-            BackColor = Colours.GetColour(Colours.Identities.WindowBackground),
-            ForeColor = Colours.GetColour(Colours.Identities.InteractiveText)
-        };
-        _requestedChangesView.DrawNode += SectorsView_DrawNode;
-        _requestedChangesView.BeforeSelect += TreeView_BeforeSelect;
-        _requestedChangesView.NodeMouseClick += TreeView_NodeMouseClick;
-        _requestedChangesView.MouseWheel += RequestedChangesView_MouseWheel;
+        _availSectorsView.AfterSelect += AvailSectorsView_AfterSelect;
         _requestedChangesView.AfterSelect += RequestedChangesView_AfterSelect;
-        _requestedChangesView.BeforeCollapse += TreeView_BeforeMouseExpandCollapse;
-        _requestedChangesView.BeforeExpand += TreeView_BeforeMouseExpandCollapse;
-        _requestedChangesView.AfterCollapse += RequestedChangesView_AfterExpandCollapse;
-        _requestedChangesView.AfterExpand += RequestedChangesView_AfterExpandCollapse;
 
-        _availInsetPanel = new InsetPanel
-        {
-            Location = new Point(3, 3),
-            Margin = new Padding(3, 3, 1, 3),
-            Name = "availInsetPanel",
-            Size = new Size(270, 337),
-            TabIndex = 0
-        };
-        _availInsetPanel.Controls.Add(_availSectorsView);
-
-        _currInsetPanel = new InsetPanel
-        {
-            Location = new Point(3, 3),
-            Margin = new Padding(3, 3, 1, 3),
-            Name = "currInsetPanel",
-            Size = new Size(270, 337),
-            TabIndex = 0
-        };
-        _currInsetPanel.Controls.Add(_currSectorsView);
-
-        _requestedInsetPanel = new InsetPanel
-        {
-            Location = new Point(3, 3),
-            Margin = new Padding(3, 3, 1, 3),
-            Name = "requestedInsetPanel",
-            Size = new Size(270, 262),
-            TabIndex = 0
-        };
-        _requestedInsetPanel.Controls.Add(_requestedChangesView);
-
-        _availScrollBar = new ScrollBar
-        {
-            ActualHeight = 10,
-            Change = 1,
-            Location = new Point(275, 3),
-            Margin = new Padding(1, 3, 3, 1),
-            MinimumSize = new Size(0, 5),
-            Name = "availScrollBar",
-            Orientation = ScrollOrientation.VerticalScroll,
-            PreferredHeight = 10,
-            Size = new Size(20, 337),
-            TabIndex = 1,
-            Text = "availScrollBar",
-            Value = 0,
-            BackColor = Colours.GetColour(Colours.Identities.WindowButtonSelected),
-            ForeColor = Colours.GetColour(Colours.Identities.WindowBackground)
-        };
-        _availScrollBar.Scroll += AvailScrollBar_Scroll;
-        _availScrollBar.Scrolling += AvailScrollBar_Scroll;
-        _availScrollBar.MouseWheel += AvailSectorsView_MouseWheel;
-
-        _currScrollBar = new ScrollBar
-        {
-            ActualHeight = 10,
-            Change = 1,
-            Location = new Point(275, 3),
-            Margin = new Padding(1, 3, 3, 1),
-            MinimumSize = new Size(0, 5),
-            Name = "currScrollBar",
-            Orientation = ScrollOrientation.VerticalScroll,
-            PreferredHeight = 10,
-            Size = new Size(20, 337),
-            TabIndex = 1,
-            Text = "currScrollBar",
-            Value = 0,
-            BackColor = Colours.GetColour(Colours.Identities.WindowButtonSelected),
-            ForeColor = Colours.GetColour(Colours.Identities.WindowBackground)
-        };
-        _currScrollBar.Scroll += CurrScrollBar_Scroll;
-        _currScrollBar.Scrolling += CurrScrollBar_Scroll;
-        _currScrollBar.MouseWheel += CurrSectorsView_MouseWheel;
-
-        _requestedScrollBar = new ScrollBar
-        {
-            ActualHeight = 10,
-            Change = 1,
-            Location = new Point(275, 3),
-            Margin = new Padding(1, 3, 3, 1),
-            MinimumSize = new Size(0, 5),
-            Name = "requestedScrollBar",
-            Orientation = ScrollOrientation.VerticalScroll,
-            PreferredHeight = 10,
-            Size = new Size(20, 262),
-            TabIndex = 1,
-            Text = "requestedScrollBar",
-            Value = 0,
-            BackColor = Colours.GetColour(Colours.Identities.WindowButtonSelected),
-            ForeColor = Colours.GetColour(Colours.Identities.WindowBackground)
-        };
-        _requestedScrollBar.Scroll += RequestedScrollBar_Scroll;
-        _requestedScrollBar.Scrolling += RequestedScrollBar_Scroll;
-        _requestedScrollBar.MouseWheel += RequestedChangesView_MouseWheel;
-
-        _addRemoveLayoutPanel = new FlowLayoutPanel
-        {
-            Location = new Point(628, 20),
-            Name = "addRemoveLayoutPanel",
-            Size = new Size(298, 343),
-            TabIndex = 15
-        };
-        _addRemoveLayoutPanel.Controls.Add(_availInsetPanel);
-        _addRemoveLayoutPanel.Controls.Add(_availScrollBar);
-
-        _currSectorsFlowPanel = new FlowLayoutPanel
-        {
-            Location = new Point(3, 20),
-            Name = "currSectorsFlowPanel",
-            Size = new Size(298, 343),
-            TabIndex = 12
-        };
-        _currSectorsFlowPanel.Controls.Add(_currInsetPanel);
-        _currSectorsFlowPanel.Controls.Add(_currScrollBar);
-
-        _requestedListRow = new FlowLayoutPanel
-        {
-            Margin = new Padding(0),
-            Name = "requestedListRow",
-            Size = new Size(298, 268),
-            TabIndex = 20
-        };
-        _requestedListRow.Controls.Add(_requestedInsetPanel);
-        _requestedListRow.Controls.Add(_requestedScrollBar);
-
-        _arrowButton = new GenericButton
-        {
-            Anchor = AnchorStyles.None,
-            Enabled = false,
-            Margin = new Padding(0, 8, 0, 3),
-            Name = "arrowButton",
-            // As wide as the Requested Changes list above it (see _requestedListRow), so it reads
-            // as a divider between that list and Accept/Reject below.
-            Size = new Size(298, 28),
-            TabIndex = 16,
-            Text = ArrowIdle,
-        };
-        _arrowButton.Click += ArrowButton_Click;
-
-        // The window's two action buttons - see UpdateActionButtons. Accept/Reject while a row under
-        // Release Sector Jurisdiction is selected; Apply/Cancel for everything else.
-        _acceptButton = CreateRequestActionButton("Apply");
-        _acceptButton.Size = new Size(145, 30);
-        _acceptButton.TabIndex = 23;
+        _arrowButton.Content = ArrowIdle;
+        _arrowButton.Click += (_, _) => ArrowButton_Click(this, EventArgs.Empty);
+        // Accept/Reject while a row under Release Sector Jurisdiction is selected; Apply/Cancel for
+        // everything else - see UpdateActionButtons.
         _acceptButton.Click += (_, _) => PrimaryActionClicked();
-
-        _rejectButton = CreateRequestActionButton("Cancel");
-        _rejectButton.Size = new Size(145, 30);
-        _rejectButton.TabIndex = 24;
         _rejectButton.Click += (_, _) => SecondaryActionClicked();
 
-        _requestActionsPanel = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Margin = new Padding(0, 3, 0, 0),
-            Name = "requestActionsPanel",
-            TabIndex = 25
-        };
-        _requestActionsPanel.Controls.Add(_acceptButton);
-        _requestActionsPanel.Controls.Add(_rejectButton);
-
-        _requestedChangesPanel = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Location = new Point(310, 20),
-            Margin = new Padding(0),
-            Name = "requestedChangesPanel",
-            TabIndex = 22
-        };
-        _requestedChangesPanel.Controls.Add(_requestedListRow);
-        _requestedChangesPanel.Controls.Add(_arrowButton);
-        _requestedChangesPanel.Controls.Add(_requestActionsPanel);
-
-        _currentSectorsLabel = new TextLabel
-        {
-            Anchor = AnchorStyles.None,
-            AutoSize = true,
-            ForeColor = Colours.GetColour(Colours.Identities.GenericText),
-            HasBorder = false,
-            InteractiveText = false,
-            Location = new Point(76, 0),
-            Name = "currentSectorsLabel",
-            Size = new Size(80, 17),
-            TabIndex = 1,
-            Text = "Owned",
-            TextAlign = ContentAlignment.MiddleCenter
-        };
-
-        _requestedChangesLabel = new TextLabel
-        {
-            Anchor = AnchorStyles.None,
-            AutoSize = true,
-            ForeColor = Colours.GetColour(Colours.Identities.GenericText),
-            HasBorder = false,
-            InteractiveText = false,
-            Location = new Point(325, 0),
-            Name = "requestedChangesLabel",
-            Size = new Size(184, 17),
-            TabIndex = 19,
-            Text = "Planned Changes",
-            TextAlign = ContentAlignment.MiddleCenter
-        };
-
-        _availableModeButton = new ToggleGenericButton
-        {
-            Margin = new Padding(2),
-            Name = "availableModeButton",
-            Pressed = true,
-            Size = new Size(120, 30),
-            TabIndex = 17,
-            Text = "Available",
-        };
+        // A ToggleButton turns itself off when clicked while on; the mode decides which is on.
         _availableModeButton.Click += (_, _) => SetSectorListMode(SectorListMode.Available);
-
-        _controlledModeButton = new ToggleGenericButton
-        {
-            Margin = new Padding(2),
-            Name = "controlledModeButton",
-            Pressed = false,
-            Size = new Size(120, 30),
-            TabIndex = 18,
-            Text = "Controlled",
-        };
         _controlledModeButton.Click += (_, _) => SetSectorListMode(SectorListMode.Controlled);
-
-        _sectorListModePanel = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Location = new Point(628, 0),
-            Margin = new Padding(0),
-            Name = "sectorListModePanel"
-        };
-        _sectorListModePanel.Controls.Add(_availableModeButton);
-        _sectorListModePanel.Controls.Add(_controlledModeButton);
-
-        _tableLayoutPanel1 = new TableLayoutPanel
-        {
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
-            RowCount = 2,
-            Location = new Point(6, 3),
-            Name = "tableLayoutPanel1",
-            Size = new Size(920, 420),
-            TabIndex = 1
-        };
-        _tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle());
-        _tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle());
-        _tableLayoutPanel1.ColumnStyles.Add(new ColumnStyle());
-        _tableLayoutPanel1.RowStyles.Add(new RowStyle());
-        _tableLayoutPanel1.RowStyles.Add(new RowStyle());
-        _tableLayoutPanel1.Controls.Add(_currentSectorsLabel, 0, 0);
-        _tableLayoutPanel1.Controls.Add(_currSectorsFlowPanel, 0, 1);
-        _tableLayoutPanel1.Controls.Add(_requestedChangesLabel, 1, 0);
-        _tableLayoutPanel1.Controls.Add(_requestedChangesPanel, 1, 1);
-        _tableLayoutPanel1.Controls.Add(_sectorListModePanel, 2, 0);
-        _tableLayoutPanel1.Controls.Add(_addRemoveLayoutPanel, 2, 1);
+        SyncModeButtons();
 
         // No separate Apply/Cancel along the bottom: the buttons under Planned Changes do both jobs
         // (UpdateActionButtons). The strip they left holds the testing notice.
-        // Two lines in vatSys's 18px window font: on one line at that size it is wider than the
-        // window. UseMnemonic off, or the label takes "&" for a shortcut key and drops it. Placed
-        // by LayoutTestingNotice once the lists have their real size.
-        _testingNotice = new TextLabel
-        {
-            AutoSize = false,
-            Font = MMI.eurofont_sml,
-            ForeColor = Colours.GetColour(Colours.Identities.GenericText),
-            HasBorder = false,
-            InteractiveText = false,
-            Name = "testingNotice",
-            Text = $"OzServer {PluginUpdater.RunningVersionDisplay} - Plugin in testing" + Environment.NewLine
-                   + "Please reach out to Levi & Joshua for any queries, bug or feature requests",
-            TextAlign = ContentAlignment.MiddleCenter,
-            UseMnemonic = false
-        };
-        Controls.Add(_testingNotice);
-        Controls.Add(_tableLayoutPanel1);
+        _view.TestingNotice.Text = $"OzServer {PluginUpdater.RunningVersionDisplay} - Plugin in testing" + Environment.NewLine
+                                   + "Please reach out to Levi & Joshua for any queries, bug or feature requests";
+
+        SetView(_view, sizeToContent: true);
 
         // Owned follows the tracker rather than MMI.SectorsControlledChanged - see the class
         // comment. The tracker's events can fire off the UI thread - see RunOnUiThread.
@@ -620,18 +261,15 @@ public class OzServerSectorsWindow : BaseForm
                     return;
 
                 _flashOn = false;
-                _requestedChangesView.Invalidate();
+                _requestedChangesView.RefreshRows();
                 return;
             }
 
             _flashOn = !_flashOn;
-            _requestedChangesView.Invalidate();
+            _requestedChangesView.RefreshRows();
         };
         _flashTimer.Start();
 
-        ConfigureCurrScrollbar();
-        ConfigureAvailScrollbar();
-        ConfigureRequestedScrollbar();
         SyncOwnedFromTracker();
         PopulateRequestedChanges();
 
@@ -647,40 +285,12 @@ public class OzServerSectorsWindow : BaseForm
         FlashTitleBar = false;
     }
 
-    // Puts the testing notice just under the lowest of the three lists, with NoticePadding above
-    // and below, and ends the window there. Measured rather than fixed: the table holding the lists
-    // is taller than what is in it, and a notice placed under the table sat in dead space.
-    const int NoticePadding = 6;
-
-    void LayoutTestingNotice()
-    {
-        _tableLayoutPanel1.PerformLayout();
-        var contentBottom = _tableLayoutPanel1.Top
-                            + _tableLayoutPanel1.Controls.Cast<Control>()
-                                .Where(c => c.Visible)
-                                .Select(c => c.Bottom + c.Margin.Bottom)
-                                .DefaultIfEmpty(_tableLayoutPanel1.Height)
-                                .Max();
-
-        var textHeight = TextRenderer.MeasureText(_testingNotice.Text, _testingNotice.Font).Height;
-        _testingNotice.SetBounds(Edge, contentBottom + NoticePadding, ClientSize.Width - Edge * 2, textHeight);
-
-        var height = _testingNotice.Bottom + NoticePadding;
-        if (ClientSize.Height != height)
-            ClientSize = new Size(ClientSize.Width, height);
-    }
-
-    const int Edge = 6;
-
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
 
         if (Visible)
         {
-            // After vatSys's placement restore (ShowWithPlacement), which can bring back the height
-            // of an earlier build's window.
-            LayoutTestingNotice();
             FlashTitleBar = false;
             _pollTimer.Start();
             // On every open, in case a while has passed since the tracker last refreshed.
@@ -773,131 +383,37 @@ public class OzServerSectorsWindow : BaseForm
         UpdateApplyCancelButtons();
     }
 
-    void CurrSectorsView_MouseWheel(object? sender, MouseEventArgs e)
+    // A row with a Name - a category header, or a primary sector with sub-sectors (see
+    // ApplySectorNodeText) - toggles on the same click that selects it. Leaves and the Requested
+    // By/From Me headings have no Name, so a click on one only selects - which for Requested From Me
+    // is the accept-all gesture. Nothing else opens or closes a row: SectorTree has no plus/minus and
+    // no double-click or keyboard toggle.
+    void TreeView_NodeMouseClick(SectorTree treeView, SectorNode node)
     {
-        if (e.Delta > 0)
-            _currScrollBar.Value -= _currSectorsView.ItemHeight;
-        else if (e.Delta < 0)
-            _currScrollBar.Value += _currSectorsView.ItemHeight;
+        // CanSelectNode refuses this for rows that cannot be selected.
+        treeView.SelectedNode = node;
+
+        if (!string.IsNullOrEmpty(node.Name))
+            ToggleNodeExpansion(treeView, node);
     }
 
-    void CurrSectorsView_AfterExpandCollapse(object? sender, TreeViewEventArgs e)
-    {
-        // One IsExpanded call per event keeps the managed set current - see _expandedNodes.
-        if (e.Node.IsExpanded)
-            _expandedNodes.Add(e.Node);
-        else
-            _expandedNodes.Remove(e.Node);
-
-        RefreshDropdownNodeText(e.Node);
-
-        // _suspendScrollSync as well as _rebuildingTree: this is raised from inside
-        // ToggleNodeExpansion's Expand/Collapse call, before the control has finished relaying
-        // out. ToggleNodeExpansion syncs the scrollbar once afterwards instead.
-        if (_rebuildingTree || _suspendScrollSync)
-            return;
-
-        ConfigureCurrScrollbar();
-    }
-
-    void AvailSectorsView_AfterExpandCollapse(object? sender, TreeViewEventArgs e)
-    {
-        // See CurrSectorsView_AfterExpandCollapse.
-        if (e.Node.IsExpanded)
-            _expandedNodes.Add(e.Node);
-        else
-            _expandedNodes.Remove(e.Node);
-
-        RefreshDropdownNodeText(e.Node);
-
-        if (_rebuildingTree || _suspendScrollSync)
-            return;
-
-        ConfigureAvailScrollbar();
-    }
-
-    void AvailSectorsView_MouseWheel(object? sender, MouseEventArgs e)
-    {
-        if (e.Delta > 0)
-            _availScrollBar.Value -= _availSectorsView.ItemHeight;
-        else if (e.Delta < 0)
-            _availScrollBar.Value += _availSectorsView.ItemHeight;
-    }
-
-    void RequestedChangesView_MouseWheel(object? sender, MouseEventArgs e)
-    {
-        if (e.Delta > 0)
-            _requestedScrollBar.Value -= _requestedChangesView.ItemHeight;
-        else if (e.Delta < 0)
-            _requestedScrollBar.Value += _requestedChangesView.ItemHeight;
-    }
-
-    void RequestedChangesView_AfterExpandCollapse(object? sender, TreeViewEventArgs e)
-    {
-        // See CurrSectorsView_AfterExpandCollapse.
-        if (e.Node.IsExpanded)
-            _expandedNodes.Add(e.Node);
-        else
-            _expandedNodes.Remove(e.Node);
-
-        RefreshDropdownNodeText(e.Node);
-
-        if (_rebuildingTree || _suspendScrollSync)
-            return;
-
-        ConfigureRequestedScrollbar();
-    }
-
-    // TreeView's native double-click toggles a node even with ShowPlusMinus off, and
-    // TreeViewCancelEventArgs cannot tell that from a direct Expand/Collapse call. Everything is
-    // cancelled except ToggleNodeExpansion's own call and the expansion restore during a rebuild.
-    void TreeView_BeforeMouseExpandCollapse(object? sender, TreeViewCancelEventArgs e)
-    {
-        if (!_allowTreeToggle && !_rebuildingTree)
-            e.Cancel = true;
-    }
-
-    void TreeView_NodeMouseClick(object? sender, TreeNodeMouseClickEventArgs e)
-    {
-        if (e.Button != MouseButtons.Left)
-            return;
-
-        var treeView = (TreeViewEx)sender!;
-
-        // TreeView_BeforeSelect cancels this for rows that cannot be selected.
-        treeView.SelectedNode = e.Node;
-
-        // A row with a Name - a category header, or a primary sector with sub-sectors (see
-        // ApplySectorNodeText) - toggles on the same click that selects it. Leaves and the
-        // Requested By/From Me headings have no Name, so a click on one only selects - which for
-        // Requested From Me is the accept-all gesture.
-        if (!string.IsNullOrEmpty(e.Node.Name))
-            ToggleNodeExpansion(treeView, e.Node);
-    }
-
-    static bool IsCategoryNode(TreeNode node) => ReferenceEquals(node.Tag, CategoryTag);
+    static bool IsCategoryNode(SectorNode node) => ReferenceEquals(node.Tag, CategoryTag);
 
     // Only rows that stand for something can be selected: a sector, a request, or the Requested
     // From Me heading, which Accept and Reject handle as a batch. Other headings and placeholder
     // rows are labels, and a highlighted label suggests it can be acted on.
     //
-    // Cancelled here rather than in the click handler, to cover keyboard navigation and the
-    // selection restore after a rebuild as well.
-    static void TreeView_BeforeSelect(object? sender, TreeViewCancelEventArgs e)
-    {
-        if (e.Node is { } node && IsIncomingRequestHeading(node))
-            return;
+    // SectorTree asks this for every selection - a click, the keyboard, and the selection restore
+    // after a rebuild.
+    static bool CanSelectNode(SectorNode node) =>
+        IsIncomingRequestHeading(node) || node.Tag is SectorsVolumes.Sector || node.Tag is SectorChangeRequest;
 
-        if (e.Node?.Tag is not SectorsVolumes.Sector && e.Node?.Tag is not SectorChangeRequest)
-            e.Cancel = true;
-    }
-
-    static bool IsIncomingRequestHeading(TreeNode node) =>
+    static bool IsIncomingRequestHeading(SectorNode node) =>
         ReferenceEquals(node.Tag, CategoryTag) && node.Text == RequestedFromMeName;
 
     // The Requested From Me heading, on the lit half of its flash cycle, while requests are
     // waiting.
-    bool IsFlashingHeading(TreeNode node) =>
+    bool IsFlashingHeading(SectorNode node) =>
         _fromMeHasPending && _flashOn && IsCategoryNode(node) && node.Text == RequestedFromMeName;
 
     // Removes one sector's row, and its group heading if that leaves the group empty, as a rebuild
@@ -905,9 +421,9 @@ public class OzServerSectorsWindow : BaseForm
     // a row nested in a grouping sector's subtree, which shows what the parent covers and cannot
     // be edited row by row - and the caller must then rebuild, or the sector is left showing in
     // both lists.
-    static bool RemoveSectorRow(TreeViewEx view, string sectorName, Action<TreeNode> forget)
+    static bool RemoveSectorRow(SectorTree view, string sectorName)
     {
-        foreach (TreeNode group in view.Nodes)
+        foreach (var group in view.Nodes)
         {
             for (var i = group.Nodes.Count - 1; i >= 0; i--)
             {
@@ -921,14 +437,10 @@ public class OzServerSectorsWindow : BaseForm
                 if (candidate.Nodes.Count > 0)
                     return false;
 
-                forget(candidate);
                 group.Nodes.RemoveAt(i);
 
                 if (group.Nodes.Count == 0)
-                {
-                    forget(group);
                     group.Remove();
-                }
 
                 return true;
             }
@@ -939,7 +451,7 @@ public class OzServerSectorsWindow : BaseForm
 
     // Whether this row is part of an uncommitted change - see _stagedNames. That covers both
     // directions: a sector staged into Owned, and one staged out that reappears in Available.
-    bool IsStagedNode(TreeNode node)
+    bool IsStagedNode(SectorNode node)
     {
         // Every row under Drop Sectors is staged, including group members released with a staged
         // sector, which are not in _stagedNames themselves.
@@ -950,12 +462,12 @@ public class OzServerSectorsWindow : BaseForm
 
     // Whether this row, or anything nested under it, has an incoming request waiting on it. Holds
     // the arrow back until the request is answered - see UpdateArrowButton.
-    bool HasOutstandingRequest(TreeNode node)
+    bool HasOutstandingRequest(SectorNode node)
     {
         if (IsRequestedFromMeNode(node))
             return true;
 
-        foreach (TreeNode child in node.Nodes)
+        foreach (var child in node.Nodes)
         {
             if (HasOutstandingRequest(child))
                 return true;
@@ -964,7 +476,7 @@ public class OzServerSectorsWindow : BaseForm
         return false;
     }
 
-    bool IsRequestedFromMeNode(TreeNode node)
+    bool IsRequestedFromMeNode(SectorNode node)
     {
         if (node.Tag is not SectorsVolumes.Sector sector || sector.IsDummy)
             return false;
@@ -981,48 +493,30 @@ public class OzServerSectorsWindow : BaseForm
         return false;
     }
 
-    void ToggleNodeExpansion(TreeViewEx treeView, TreeNode node)
+    void ToggleNodeExpansion(SectorTree treeView, SectorNode node)
     {
         if (node.Nodes.Count == 0)
             return;
 
-        // TreeView promotes a selected descendant to its parent when that parent is collapsed,
-        // which would silently change what the arrow, Accept or Reject acts on. A selection that
-        // is about to be hidden is cleared instead.
+        // A selection that is about to be hidden is cleared, rather than left on a row nobody can
+        // see - or promoted to the parent, as TreeView did, which would silently change what the
+        // arrow, Accept or Reject acts on.
         var selectionCleared = treeView.SelectedNode != null
                                && !ReferenceEquals(treeView.SelectedNode, node)
                                && IsDescendantOf(treeView.SelectedNode, node);
         if (selectionCleared)
             treeView.SelectedNode = null;
 
-        // Deliberately not wrapped in BeginUpdate/EndUpdate: EndUpdate invalidates the whole
-        // control, replacing the native incremental expand (which repaints only the rows that
-        // moved) with a full repaint of the list.
-        _allowTreeToggle = true;
-        _suspendScrollSync = true;
-        try
-        {
-            var expanding = !node.IsExpanded;
+        var expanding = !node.IsExpanded;
 
-            // The marker is set to its target state before the expand rather than from AfterExpand,
-            // so the control paints the change once with the final text in place - see
-            // SetDropdownNodeText.
-            SetDropdownNodeText(node, expanding);
+        // The marker is set to its target state before the expand, so the rows appear with the
+        // final text in place - see SetDropdownNodeText.
+        SetDropdownNodeText(node, expanding);
 
-            if (expanding)
-                node.Expand();
-            else
-                node.Collapse();
-        }
-        finally
-        {
-            _allowTreeToggle = false;
-            _suspendScrollSync = false;
-        }
-
-        // One sync for the whole toggle, after the expand rather than from inside AfterExpand,
-        // where the control has not finished relaying out.
-        SyncScrollbarFor(treeView);
+        if (expanding)
+            node.Expand();
+        else
+            node.Collapse();
 
         if (selectionCleared)
         {
@@ -1031,7 +525,7 @@ public class OzServerSectorsWindow : BaseForm
         }
     }
 
-    static bool IsDescendantOf(TreeNode node, TreeNode ancestor)
+    static bool IsDescendantOf(SectorNode node, SectorNode ancestor)
     {
         for (var current = node.Parent; current != null; current = current.Parent)
         {
@@ -1040,83 +534,6 @@ public class OzServerSectorsWindow : BaseForm
         }
 
         return false;
-    }
-
-    // Same shape as vatsys.SectorsWindow.SectorsView_DrawNode - save the clip, clip, clear, draw
-    // the text, restore - using the tree's own ForeColor/BackColor.
-    //
-    // Raised only while the tree is painting: SectorTreeView drops the DrawNode the native control
-    // would otherwise raise for every node each time it re-measures its layout, which drew here
-    // straight onto the screen.
-    void SectorsView_DrawNode(object? sender, DrawTreeNodeEventArgs e)
-    {
-        var treeView = (TreeViewEx)sender!;
-        var selected = (e.State & TreeNodeStates.Selected) != 0;
-        var flagged = IsStagedNode(e.Node) || IsFlashingHeading(e.Node);
-
-        // Selection is a filled bar - WindowButtonSelected behind WindowBackground text, the
-        // inversion vatSys's own menus use. A staged row keeps its WindowWarning text while
-        // selected, so the highlight never hides the staged marker.
-        var background = selected
-            ? Colours.GetColour(Colours.Identities.WindowButtonSelected)
-            : treeView.BackColor;
-
-        // Owned sectors with an incoming request are drawn as ordinary rows. The request is
-        // surfaced by the flashing Requested From Me heading, and by the arrow being unavailable
-        // for that sector until it is answered (see UpdateArrowButton).
-        var foreground = flagged
-            ? Colours.GetColour(Colours.Identities.WindowWarning)
-            : selected
-                ? Colours.GetColour(Colours.Identities.WindowBackground)
-                : treeView.ForeColor;
-
-        // The bar spans the full width of the control; e.Bounds under OwnerDrawText is only the
-        // text. Unselected rows clip to e.Bounds, as vatsys.SectorsWindow's DrawNode does.
-        var fill = selected
-            ? new Rectangle(0, e.Bounds.Top, treeView.ClientSize.Width, e.Bounds.Height)
-            : e.Bounds;
-
-        // Graphics.Clip's getter allocates a fresh Region, so the saved original needs disposing
-        // as much as the replacement does.
-        using var previousClip = e.Graphics.Clip;
-
-        using (var clip = new Region(fill))
-            e.Graphics.Clip = clip;
-
-        e.Graphics.Clear(background);
-        TextRenderer.DrawText(e.Graphics, e.Node.Text, e.Node.NodeFont, e.Node.Bounds, foreground);
-
-        e.Graphics.Clip = previousClip;
-
-        // The Requested By/From Me headings each carry a swatch of the colour their half of the
-        // list is shaded with on the scope, read from RequestedSectorOverlay so the legend cannot
-        // drift from the highlight. Drawn after the clip is restored: an unselected row's clip is
-        // only the text's bounding box, and a swatch placed past the text would be clipped away.
-        if (IsCategoryNode(e.Node))
-        {
-            if (e.Node.Text == RequestedByMeName)
-                DrawSwatch(e, RequestedSectorOverlay.OutgoingColour);
-            else if (e.Node.Text == RequestedFromMeName)
-                DrawSwatch(e, RequestedSectorOverlay.IncomingColour);
-            else if (e.Node.Text == DropSectorsName)
-                DrawSwatch(e, RequestedSectorOverlay.ReleasingColour);
-        }
-    }
-
-    static void DrawSwatch(DrawTreeNodeEventArgs e, Color colour)
-    {
-        var textWidth = TextRenderer.MeasureText(e.Graphics, e.Node.Text, e.Node.NodeFont).Width;
-        const int swatchSize = 10;
-        const int swatchGap = 8;
-        var swatchRect = new Rectangle(
-            e.Node.Bounds.Left + textWidth + swatchGap,
-            e.Node.Bounds.Top + (e.Node.Bounds.Height - swatchSize) / 2,
-            swatchSize, swatchSize);
-
-        using var swatchBrush = new SolidBrush(colour);
-        e.Graphics.FillRectangle(swatchBrush, swatchRect);
-        using var swatchPen = new Pen(Color.FromArgb(180, Color.Black));
-        e.Graphics.DrawRectangle(swatchPen, swatchRect);
     }
 
     // The staged releases (ApplyButton_Click's toRelease) as Drop Sectors' top-level rows. One
@@ -1141,9 +558,9 @@ public class OzServerSectorsWindow : BaseForm
     // only those OzServer records as this controller's - what the release gives back (the same
     // set RequestedSectorOverlay shades red). The self-reference is a leaf, and depth bounds any
     // cycle, as there.
-    TreeNode BuildDropSectorNode(SectorsVolumes.Sector sector, int depth)
+    SectorNode BuildDropSectorNode(SectorsVolumes.Sector sector, int depth)
     {
-        var node = new TreeNode { Tag = sector, NodeFont = _requestedChangesView.Font };
+        var node = new SectorNode { Tag = sector };
 
         if (sector.SubSectors.Count > 0 && depth < 8 && SectorsVolumes.SectorGroupings.TryGetValue(sector, out var children))
         {
@@ -1152,7 +569,7 @@ public class OzServerSectorsWindow : BaseForm
                 if (ReferenceEquals(child, sector))
                 {
                     var text = LeafText(FormatSectorText(child));
-                    node.Nodes.Add(new TreeNode(text) { Tag = child, NodeFont = node.NodeFont, ToolTipText = text });
+                    node.Nodes.Add(new SectorNode(text) { Tag = child, ToolTipText = text });
                 }
                 else if (_tracker.IsMine(child))
                 {
@@ -1198,9 +615,9 @@ public class OzServerSectorsWindow : BaseForm
         }
     }
 
-    void ExpandDropGroups(TreeNode parent)
+    void ExpandDropGroups(SectorNode parent)
     {
-        foreach (TreeNode child in parent.Nodes)
+        foreach (var child in parent.Nodes)
         {
             if (child.Nodes.Count == 0)
                 continue;
@@ -1214,7 +631,7 @@ public class OzServerSectorsWindow : BaseForm
     // has, since ShowPlusMinus is off. baseText becomes the node's Name, which SetDropdownNodeText
     // and the toggle-on-click in TreeView_NodeMouseClick key off; a leaf keeps Name empty, so it
     // reads as plain text and does not toggle.
-    static void ApplySectorNodeText(TreeNode node, string baseText)
+    static void ApplySectorNodeText(SectorNode node, string baseText)
     {
         if (node.Nodes.Count > 0)
         {
@@ -1231,12 +648,11 @@ public class OzServerSectorsWindow : BaseForm
     // A leaf row's text, padded by the width of a sibling's >/v prefix - see BlankPrefix.
     static string LeafText(string baseText) => BlankPrefix + baseText;
 
-    static void RefreshDropdownNodeText(TreeNode node) => SetDropdownNodeText(node, node.IsExpanded);
+    static void RefreshDropdownNodeText(SectorNode node) => SetDropdownNodeText(node, node.IsExpanded);
 
-    // Writes the >/v prefix for an expansion state, and only when it would change. Both assignments
-    // are TVM_SETITEM round trips that dirty the node; made unconditionally from AfterExpand, they
-    // force a second paint pass over rows the control has just drawn, which shows as flicker.
-    static void SetDropdownNodeText(TreeNode node, bool expanded)
+    // Writes the >/v prefix for an expansion state, and only when it would change: each assignment
+    // redraws the row.
+    static void SetDropdownNodeText(SectorNode node, bool expanded)
     {
         if (string.IsNullOrEmpty(node.Name))
             return;
@@ -1249,10 +665,10 @@ public class OzServerSectorsWindow : BaseForm
         node.ToolTipText = text;
     }
 
-    static void RefreshDropdownNodeTextRecursive(TreeNode node)
+    static void RefreshDropdownNodeTextRecursive(SectorNode node)
     {
         RefreshDropdownNodeText(node);
-        foreach (TreeNode child in node.Nodes)
+        foreach (var child in node.Nodes)
             RefreshDropdownNodeTextRecursive(child);
     }
 
@@ -1264,7 +680,7 @@ public class OzServerSectorsWindow : BaseForm
     // or selection onto that child. The path is assembled top-down as the tree is walked (see
     // ChildKey), at one concatenation per node - building it upwards from each node is far more
     // expensive, and this runs on every rebuild.
-    static string NodeSegment(TreeNode node) => node.Tag switch
+    static string NodeSegment(SectorNode node) => node.Tag switch
     {
         SectorsVolumes.Sector sector => "sector:" + sector.Name,
         SectorChangeRequest request => "request:" + request.Id,
@@ -1272,7 +688,7 @@ public class OzServerSectorsWindow : BaseForm
         _ => "text:" + node.Text
     };
 
-    static string ChildKey(string parentKey, TreeNode node) =>
+    static string ChildKey(string parentKey, SectorNode node) =>
         parentKey.Length == 0 ? NodeSegment(node) : parentKey + "" + NodeSegment(node);
 
     sealed class TreeViewState
@@ -1282,12 +698,12 @@ public class OzServerSectorsWindow : BaseForm
         // can be told apart from one that has never been shown - see expandNewGroups.
         public readonly HashSet<string> KnownKeys = new();
         public string? SelectedKey;
-        public int ScrollValue;
+        public double ScrollValue;
     }
 
-    TreeViewState CaptureTreeState(TreeViewEx view, ScrollBar scrollBar)
+    static TreeViewState CaptureTreeState(SectorTree view)
     {
-        var state = new TreeViewState { ScrollValue = scrollBar.Value };
+        var state = new TreeViewState { ScrollValue = view.ScrollOffset };
         var selected = view.SelectedNode;
         CaptureExpanded(view.Nodes, "", state, selected);
         return state;
@@ -1295,9 +711,9 @@ public class OzServerSectorsWindow : BaseForm
 
     // Descends only into open branches: a collapsed branch cannot contain an expanded node, and it
     // is where nearly all the nodes are. The selected node's key is picked up on the way past.
-    void CaptureExpanded(TreeNodeCollection nodes, string parentKey, TreeViewState state, TreeNode? selected)
+    static void CaptureExpanded(SectorNodeCollection nodes, string parentKey, TreeViewState state, SectorNode? selected)
     {
-        foreach (TreeNode node in nodes)
+        foreach (var node in nodes)
         {
             var key = ChildKey(parentKey, node);
             state.KnownKeys.Add(key);
@@ -1305,7 +721,7 @@ public class OzServerSectorsWindow : BaseForm
             if (ReferenceEquals(node, selected))
                 state.SelectedKey = key;
 
-            if (!_expandedNodes.Contains(node))
+            if (!node.IsExpanded)
                 continue;
 
             state.ExpandedKeys.Add(key);
@@ -1316,19 +732,19 @@ public class OzServerSectorsWindow : BaseForm
     // Re-expands what was open before the rebuild and re-selects the same logical item if it still
     // exists, so a background refresh cannot collapse an open dropdown or move the selection out
     // from under the controller. Must run inside the caller's BeginUpdate/EndUpdate.
-    static void RestoreExpandedAndSelection(TreeViewEx view, TreeViewState state) =>
+    static void RestoreExpandedAndSelection(SectorTree view, TreeViewState state) =>
         RestoreExpandedAndSelection(view, state, expandNewGroups: false);
 
     // expandNewGroups also opens any top-level group the previous state had never seen. Used by
     // Owned, so a sector staged into a category that was not on screen is visible at once. A group
     // the controller closed stays closed: it is in KnownKeys.
-    static void RestoreExpandedAndSelection(TreeViewEx view, TreeViewState state, bool expandNewGroups)
+    static void RestoreExpandedAndSelection(SectorTree view, TreeViewState state, bool expandNewGroups)
     {
-        TreeNode? selected = null;
+        SectorNode? selected = null;
 
-        void Walk(TreeNodeCollection nodes, string parentKey)
+        void Walk(SectorNodeCollection nodes, string parentKey)
         {
-            foreach (TreeNode node in nodes)
+            foreach (var node in nodes)
             {
                 var key = ChildKey(parentKey, node);
 
@@ -1356,162 +772,27 @@ public class OzServerSectorsWindow : BaseForm
             view.SelectedNode = selected;
     }
 
-    // Restores the scroll position captured by CaptureTreeState. Call after the tree's
-    // Configure*Scrollbar has run against the rebuilt content, so PreferredHeight/ActualHeight
-    // reflect the new node structure before the old offset is reapplied.
-    void RestoreScroll(TreeViewEx view, ScrollBar scrollBar, TreeViewState state)
+    // Replaces a tree's rows with what build adds, keeping what the controller had open, selected
+    // and scrolled to - see CaptureTreeState and RestoreExpandedAndSelection. The rows are rebuilt
+    // once, at EndUpdate.
+    static void RebuildTree(SectorTree view, Action<SectorTree> build, bool expandNewGroups = false, Action<SectorTree>? afterBuild = null)
     {
-        var itemHeight = Math.Max(view.ItemHeight, 1);
-        // Through SetScrollBarValue, so the bar's Scroll handler does not also scroll the tree -
-        // the next line does that.
-        SetScrollBarValue(scrollBar, state.ScrollValue);
-        view.SetScrollPosVert((state.ScrollValue + itemHeight - 1) / itemHeight);
-    }
+        var state = CaptureTreeState(view);
 
-    // Maps the tree's row offset back to a scrollbar value, the inverse of RestoreScroll's
-    // conversion: pos*h - h + 1 is the smallest value that rounds back to the same row. Clamped at
-    // zero, since at row 0 the expression evaluates to 1 - ItemHeight.
-    void SyncScrollValue(TreeViewEx view, ScrollBar scrollBar)
-    {
-        var itemHeight = Math.Max(view.ItemHeight, 1);
-        var value = Math.Max(0, view.GetScrollPos().Y * itemHeight - itemHeight + 1);
-        if (scrollBar.Value != value)
-            SetScrollBarValue(scrollBar, value);
-    }
-
-    // The bar raises Scroll for a value assigned from code as it does for a drag, and that handler
-    // scrolls the tree. The flag keeps this one-directional: the bar follows the tree here, and
-    // the tree follows the bar only for user scrolling.
-    void SetScrollBarValue(ScrollBar scrollBar, int value)
-    {
-        _syncingScrollBar = true;
+        view.BeginUpdate();
         try
         {
-            scrollBar.Value = value;
+            view.Nodes.Clear();
+            build(view);
+            afterBuild?.Invoke(view);
+            RestoreExpandedAndSelection(view, state, expandNewGroups);
         }
         finally
         {
-            _syncingScrollBar = false;
-        }
-    }
-
-    void SyncScrollbarFor(TreeViewEx view)
-    {
-        if (ReferenceEquals(view, _currSectorsView))
-        {
-            ConfigureCurrScrollbar();
-            SyncScrollValue(_currSectorsView, _currScrollBar);
-        }
-        else if (ReferenceEquals(view, _availSectorsView))
-        {
-            ConfigureAvailScrollbar();
-            SyncScrollValue(_availSectorsView, _availScrollBar);
-        }
-        else
-        {
-            ConfigureRequestedScrollbar();
-            SyncScrollValue(_requestedChangesView, _requestedScrollBar);
-        }
-    }
-
-    // What TreeViewEx.GetPreferredHeight() computes, without its cost. That method walks every
-    // node, collapsed branches included, reading TreeNode.Bounds - a TVM_GETITEMRECT round trip
-    // per node, which returns an empty rectangle for a row that is not visible. Its result is
-    // therefore the visible rows' combined height, counted here in managed code and descending
-    // only into open branches.
-    int VisibleContentHeight(TreeViewEx view) =>
-        CountVisibleNodes(view.Nodes) * Math.Max(view.ItemHeight, 1);
-
-    int CountVisibleNodes(TreeNodeCollection nodes)
-    {
-        var count = 0;
-        foreach (TreeNode node in nodes)
-        {
-            count++;
-            if (_expandedNodes.Contains(node))
-                count += CountVisibleNodes(node.Nodes);
+            view.EndUpdate();
         }
 
-        return count;
-    }
-
-    // Drops a subtree from the expansion set, which holds references to its nodes. Called before a
-    // rebuild clears them.
-    void ForgetNodes(TreeNodeCollection nodes)
-    {
-        foreach (TreeNode node in nodes)
-        {
-            _expandedNodes.Remove(node);
-            ForgetNodes(node.Nodes);
-        }
-    }
-
-    // The tree's own Height is never changed, and a tree is never sized to its content. TreeViewEx
-    // strips WS_VSCROLL during WM_NCCALCSIZE, and resizing the tree re-enters that handler: a style
-    // change inside a frame calculation makes Windows send another WM_NCCALCSIZE, which recurses
-    // until the stack is gone - an uncatchable 0xC00000FD inside comctl32 that takes vatSys down.
-    void ConfigureCurrScrollbar()
-    {
-        // Skipped when nothing moved: each of these setters repaints the scrollbar, and this runs
-        // on every expand, collapse and rebuild.
-        var content = VisibleContentHeight(_currSectorsView);
-        if (content == _currContentHeight && _currScrollBar.ActualHeight == _currSectorsView.Height)
-            return;
-
-        _currContentHeight = content;
-        _currScrollBar.PreferredHeight = content;
-        _currScrollBar.ActualHeight = _currSectorsView.Height;
-        _currScrollBar.Change = Math.Max(_currSectorsView.ItemHeight, 1);
-    }
-
-    void ConfigureAvailScrollbar()
-    {
-        // See ConfigureCurrScrollbar.
-        var content = VisibleContentHeight(_availSectorsView);
-        if (content == _availContentHeight && _availScrollBar.ActualHeight == _availSectorsView.Height)
-            return;
-
-        _availContentHeight = content;
-        _availScrollBar.PreferredHeight = content;
-        _availScrollBar.ActualHeight = _availSectorsView.Height;
-        _availScrollBar.Change = Math.Max(_availSectorsView.ItemHeight, 1);
-    }
-
-    void ConfigureRequestedScrollbar()
-    {
-        // See ConfigureCurrScrollbar.
-        var content = VisibleContentHeight(_requestedChangesView);
-        if (content == _requestedContentHeight && _requestedScrollBar.ActualHeight == _requestedChangesView.Height)
-            return;
-
-        _requestedContentHeight = content;
-        _requestedScrollBar.PreferredHeight = content;
-        _requestedScrollBar.ActualHeight = _requestedChangesView.Height;
-        _requestedScrollBar.Change = Math.Max(_requestedChangesView.ItemHeight, 1);
-    }
-
-    void CurrScrollBar_Scroll(object? sender, EventArgs e)
-    {
-        if (_syncingScrollBar)
-            return;
-
-        _currSectorsView.SetScrollPosVert((_currScrollBar.Value + _currSectorsView.ItemHeight - 1) / _currSectorsView.ItemHeight);
-    }
-
-    void AvailScrollBar_Scroll(object? sender, EventArgs e)
-    {
-        if (_syncingScrollBar)
-            return;
-
-        _availSectorsView.SetScrollPosVert((_availScrollBar.Value + _availSectorsView.ItemHeight - 1) / _availSectorsView.ItemHeight);
-    }
-
-    void RequestedScrollBar_Scroll(object? sender, EventArgs e)
-    {
-        if (_syncingScrollBar)
-            return;
-
-        _requestedChangesView.SetScrollPosVert((_requestedScrollBar.Value + _requestedChangesView.ItemHeight - 1) / _requestedChangesView.ItemHeight);
+        view.ScrollOffset = state.ScrollValue;
     }
 
     // An observer may look at every list in this window but act on none: the backend refuses a
@@ -1546,19 +827,19 @@ public class OzServerSectorsWindow : BaseForm
         // An incoming request selected: Accept and Reject decide it, and the arrow has nothing to move.
         var incomingSelected = CategoryNameOf(_requestedChangesView.SelectedNode) == RequestedFromMeName;
 
-        _arrowButton.Text = incomingSelected ? ArrowIdle
+        _arrowButton.Content = incomingSelected ? ArrowIdle
             : (ownedSelected || stagedRequestSelected) ? ArrowRight
             : (availSelected || dropSelected) ? ArrowLeft : ArrowIdle;
 
         // Disabled rather than hidden when blocked by a request: it is the right control, and
         // works again as soon as the request is answered.
-        _arrowButton.Enabled = !_applyRunning && !_requestActionRunning && !incomingSelected
+        _arrowButton.IsEnabled = !_applyRunning && !_requestActionRunning && !incomingSelected
                                && (ownedSelected || availSelected || dropSelected || stagedRequestSelected) && !blockedByRequest;
 
         // Always on screen, greyed out when there is nothing for it to move - including while an
         // incoming request is selected, which Accept and Reject decide. Hidden, it left a gap that
         // came and went with the selection.
-        _arrowButton.Visible = !IsObserver;
+        _arrowButton.Visibility = IsObserver ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // Whether anything is waiting to be committed. Reads the staged sets rather than comparing the
@@ -1617,21 +898,29 @@ public class OzServerSectorsWindow : BaseForm
         // signature check inside makes this cheap when nothing moved.
         PopulateRequestedChanges();
 
-        _currSectorsView.Invalidate();
-        _availSectorsView.Invalidate();
-        _requestedChangesView.Invalidate();
+        _currSectorsView.RefreshRows();
+        _availSectorsView.RefreshRows();
+        _requestedChangesView.RefreshRows();
+    }
+
+    // The pressed one is the mode showing. Set again after every click, since a ToggleButton
+    // releases itself when it is clicked while pressed.
+    void SyncModeButtons()
+    {
+        _availableModeButton.IsChecked = _sectorListMode == SectorListMode.Available;
+        _controlledModeButton.IsChecked = _sectorListMode == SectorListMode.Controlled;
     }
 
     void SetSectorListMode(SectorListMode mode)
     {
         if (_sectorListMode == mode)
+        {
+            SyncModeButtons();
             return;
+        }
 
         _sectorListMode = mode;
-        _availableModeButton.Pressed = mode == SectorListMode.Available;
-        _controlledModeButton.Pressed = mode == SectorListMode.Controlled;
-        _availableModeButton.Invalidate();
-        _controlledModeButton.Invalidate();
+        SyncModeButtons();
 
         // The other mode is a different data set, so the selection is not carried across: the
         // state restore in PopulateAvailableList would otherwise look for a row that no longer
@@ -1725,7 +1014,7 @@ public class OzServerSectorsWindow : BaseForm
     {
         _ownedNodeCache.Clear();
 
-        var sectorNodes = new List<TreeNode>();
+        var sectorNodes = new List<SectorNode>();
         foreach (var key in _sectorsSelected)
         {
             // A sector covered by another selected sector's grouping (e.g. AAW under AAE) is
@@ -1747,56 +1036,31 @@ public class OzServerSectorsWindow : BaseForm
         if (signature == _ownedTreeSignature)
             return;
 
-        var state = CaptureTreeState(_currSectorsView, _currScrollBar);
-
-        _rebuildingTree = true;
-        try
-        {
-            _currSectorsView.BeginUpdate();
-            try
-            {
-                ForgetNodes(_currSectorsView.Nodes);
-                _currSectorsView.Nodes.Clear();
-                AddNodesGroupedByCategory(_currSectorsView, sectorNodes);
-
-                // Nodes are built collapsed. This reopens what the controller had open, and any
-                // category that was not on screen before - see expandNewGroups.
-                RestoreExpandedAndSelection(_currSectorsView, state, expandNewGroups: true);
-            }
-            finally
-            {
-                _currSectorsView.EndUpdate();
-            }
-
-            ConfigureCurrScrollbar();
-            RestoreScroll(_currSectorsView, _currScrollBar, state);
-            _ownedTreeSignature = signature;
-            UpdateArrowButton();
-        }
-        finally
-        {
-            _rebuildingTree = false;
-        }
+        // Nodes are built collapsed. The rebuild reopens what the controller had open, and any
+        // category that was not on screen before - see expandNewGroups.
+        RebuildTree(_currSectorsView, view => AddNodesGroupedByCategory(view, sectorNodes), expandNewGroups: true);
+        _ownedTreeSignature = signature;
+        UpdateArrowButton();
     }
 
     // Built once per sector per PopulateOwnedList pass and cloned for each placement - see
     // _ownedNodeCache. The Core method recurses back through this wrapper, so a nested repeat uses
     // the cache too.
-    TreeNode BuildOwnedSectorNode(SectorsVolumes.Sector sector, int depth = 0)
+    SectorNode BuildOwnedSectorNode(SectorsVolumes.Sector sector, int depth = 0)
     {
         if (_ownedNodeCache.TryGetValue(sector.Name, out var cached))
-            return (TreeNode)cached.Clone();
+            return cached.Clone();
 
         var node = BuildOwnedSectorNodeCore(sector, depth);
         _ownedNodeCache[sector.Name] = node;
-        return (TreeNode)node.Clone();
+        return node.Clone();
     }
 
     // Recurses through a grouping sector's sub-sectors (e.g. TBD > AAE > AAW/AAR). Every level
     // that ends up with children gets the >/v prefix (see ApplySectorNodeText).
-    TreeNode BuildOwnedSectorNodeCore(SectorsVolumes.Sector sector, int depth)
+    SectorNode BuildOwnedSectorNodeCore(SectorsVolumes.Sector sector, int depth)
     {
-        var node = new TreeNode { Tag = sector, NodeFont = _currSectorsView.Font };
+        var node = new SectorNode { Tag = sector };
 
         // A sector with both its own Volumes and ResponsibleSectors (e.g. TBD, which is directly
         // controllable and bundles AUG/AAE) lists itself in its own SectorGroupings entry.
@@ -1828,7 +1092,7 @@ public class OzServerSectorsWindow : BaseForm
                     continue;
 
                 node.Nodes.Add(ReferenceEquals(child, sector)
-                    ? new TreeNode(LeafText(FormatSectorText(child))) { Tag = child, NodeFont = node.NodeFont, ToolTipText = LeafText(FormatSectorText(child)) }
+                    ? new SectorNode(LeafText(FormatSectorText(child))) { Tag = child, ToolTipText = LeafText(FormatSectorText(child)) }
                     : BuildOwnedSectorNode(child, depth + 1));
             }
         }
@@ -1874,7 +1138,7 @@ public class OzServerSectorsWindow : BaseForm
         // Every candidate gets its own top-level row, as in vatsys.SectorsWindow's list: a
         // sub-sector is CSECEligible in its own right, so it is listed as well as nested under its
         // primary's dropdown (see BuildAvailableSectorNode).
-        var sectorNodes = new List<TreeNode>();
+        var sectorNodes = new List<SectorNode>();
         foreach (var key in candidates)
         {
             var node = BuildAvailableSectorNode(key);
@@ -1921,7 +1185,7 @@ public class OzServerSectorsWindow : BaseForm
                     : dto.Owner.Callsign;
         }
 
-        var sectorNodes = new List<TreeNode>();
+        var sectorNodes = new List<SectorNode>();
         foreach (var sector in controlled)
         {
             // The subordination rule PopulateOwnedList applies - a sector covered by another
@@ -1943,9 +1207,9 @@ public class OzServerSectorsWindow : BaseForm
     // Mirrors BuildOwnedSectorNode's nesting, labelled with who holds each sector. The depth bound
     // and the self-reference leaf guard against the stack overflow described in
     // BuildOwnedSectorNodeCore.
-    TreeNode BuildControlledSectorNode(SectorsVolumes.Sector sector, Dictionary<string, string> owners, int depth = 0)
+    SectorNode BuildControlledSectorNode(SectorsVolumes.Sector sector, Dictionary<string, string> owners, int depth = 0)
     {
-        var node = new TreeNode { Tag = sector, NodeFont = _availSectorsView.Font };
+        var node = new SectorNode { Tag = sector };
 
         if (sector.SubSectors.Count > 0 && depth < 8 && SectorsVolumes.SectorGroupings.TryGetValue(sector, out var children))
         {
@@ -1963,7 +1227,7 @@ public class OzServerSectorsWindow : BaseForm
                     continue;
 
                 node.Nodes.Add(ReferenceEquals(child, sector)
-                    ? new TreeNode(LeafText(ControlledSectorText(child, owners))) { Tag = child, NodeFont = node.NodeFont, ToolTipText = LeafText(ControlledSectorText(child, owners)) }
+                    ? new SectorNode(LeafText(ControlledSectorText(child, owners))) { Tag = child, ToolTipText = LeafText(ControlledSectorText(child, owners)) }
                     : BuildControlledSectorNode(child, owners, depth + 1));
             }
         }
@@ -2089,7 +1353,7 @@ public class OzServerSectorsWindow : BaseForm
         return result;
     }
 
-    void ApplyAvailableSectorNodes(List<TreeNode> sectorNodes, string modePrefix)
+    void ApplyAvailableSectorNodes(List<SectorNode> sectorNodes, string modePrefix)
     {
         // An empty result is a real answer, and a bare empty box makes the Available/Controlled
         // toggle look as if it did nothing - so it gets a placeholder row saying so.
@@ -2110,66 +1374,42 @@ public class OzServerSectorsWindow : BaseForm
     // button key off the tag, so a placeholder can never be acted on.
     void ShowAvailablePlaceholder(string modePrefix, string text) =>
         ApplyAvailableTree(modePrefix + "placeholder|" + text,
-            view => view.Nodes.Add(new TreeNode(text) { NodeFont = view.Font, ToolTipText = text }));
+            view => view.Nodes.Add(new SectorNode(text) { ToolTipText = text }));
 
-    void ApplyAvailableTree(string signature, Action<TreeViewEx> build)
+    void ApplyAvailableTree(string signature, Action<SectorTree> build)
     {
         if (signature == _availableTreeSignature)
             return;
 
-        var state = CaptureTreeState(_availSectorsView, _availScrollBar);
-
-        _rebuildingTree = true;
-        try
-        {
-            _availSectorsView.BeginUpdate();
-            try
-            {
-                ForgetNodes(_availSectorsView.Nodes);
-                _availSectorsView.Nodes.Clear();
-                build(_availSectorsView);
-                RestoreExpandedAndSelection(_availSectorsView, state);
-            }
-            finally
-            {
-                _availSectorsView.EndUpdate();
-            }
-
-            ConfigureAvailScrollbar();
-            RestoreScroll(_availSectorsView, _availScrollBar, state);
-            _availableTreeSignature = signature;
-            UpdateArrowButton();
-        }
-        finally
-        {
-            _rebuildingTree = false;
-        }
+        RebuildTree(_availSectorsView, build);
+        _availableTreeSignature = signature;
+        UpdateArrowButton();
     }
 
     // Built once per sector per PopulateAvailableList pass and cloned for each placement - its own
     // top-level row, and wherever a primary nests it (see _availableNodeCache). The Core method
     // recurses back through this wrapper, so a nested repeat uses the cache too. null is cached
     // like any other result.
-    TreeNode? BuildAvailableSectorNode(SectorsVolumes.Sector sector, int depth = 0)
+    SectorNode? BuildAvailableSectorNode(SectorsVolumes.Sector sector, int depth = 0)
     {
         if (_availableNodeCache.TryGetValue(sector.Name, out var cached))
-            return (TreeNode?)cached?.Clone();
+            return cached?.Clone();
 
         var node = BuildAvailableSectorNodeCore(sector, depth);
         _availableNodeCache[sector.Name] = node;
-        return (TreeNode?)node?.Clone();
+        return node?.Clone();
     }
 
     // Recurses through a sector's sub-sectors, so a primary nested at any depth (e.g. AAE inside
     // TBD, or AAW/AAR inside AAE) gets its own dropdown and its own "who's on it" annotation.
     // Returns null only for a sector that does not belong in Available - see ShouldListAsAvailable.
-    TreeNode? BuildAvailableSectorNodeCore(SectorsVolumes.Sector sector, int depth)
+    SectorNode? BuildAvailableSectorNodeCore(SectorsVolumes.Sector sector, int depth)
     {
         if (!ShouldListAsAvailable(sector))
             return null;
 
         var controller = ResolveDisplayController(sector);
-        var node = new TreeNode { Tag = sector, NodeFont = _availSectorsView.Font };
+        var node = new SectorNode { Tag = sector };
         var staffed = StaffedCoveredSectorsForDisplay(sector);
 
         // See BuildOwnedSectorNodeCore for the self-reference leaf, the depth bound and
@@ -2181,7 +1421,7 @@ public class OzServerSectorsWindow : BaseForm
                 if (ReferenceEquals(child, sector))
                 {
                     var text = LeafText(FormatSectorText(child, controller));
-                    node.Nodes.Add(new TreeNode(text) { Tag = child, NodeFont = node.NodeFont, ToolTipText = text });
+                    node.Nodes.Add(new SectorNode(text) { Tag = child, ToolTipText = text });
                     continue;
                 }
 
@@ -2257,13 +1497,13 @@ public class OzServerSectorsWindow : BaseForm
         return $"{sector.Name} - {sector.FullName} ({name})";
     }
 
-    static List<TreeNode> OrderSectorNodes(IEnumerable<TreeNode> sectorNodes) => sectorNodes
+    static List<SectorNode> OrderSectorNodes(IEnumerable<SectorNode> sectorNodes) => sectorNodes
         .OrderBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag))
         .ThenBy(node => ((SectorsVolumes.Sector)node.Tag).Name, StringComparer.OrdinalIgnoreCase)
         .ThenBy(node => node.Text, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    static void AddNodesGroupedByCategory(TreeViewEx view, IEnumerable<TreeNode> orderedSectorNodes)
+    static void AddNodesGroupedByCategory(SectorTree view, IEnumerable<SectorNode> orderedSectorNodes)
     {
         foreach (var group in orderedSectorNodes.GroupBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag)))
         {
@@ -2276,20 +1516,20 @@ public class OzServerSectorsWindow : BaseForm
     // Structural fingerprint of a would-be tree. Tag identity is included as well as text, so two
     // otherwise identical request rows with different server ids still trigger a rebuild, and the
     // child counts make differently nested sectors distinct.
-    static string TreeSignature(IEnumerable<TreeNode> nodes)
+    static string TreeSignature(IEnumerable<SectorNode> nodes)
     {
         var builder = new StringBuilder();
 
         static void AppendValue(StringBuilder into, string value) =>
             into.Append(value.Length).Append(':').Append(value);
 
-        static void AppendNode(StringBuilder into, TreeNode node)
+        static void AppendNode(StringBuilder into, SectorNode node)
         {
             // Own segment, not the full path: the child counts below already encode the structure.
             AppendValue(into, NodeSegment(node));
             AppendValue(into, node.Text);
             into.Append('[').Append(node.Nodes.Count).Append(']');
-            foreach (TreeNode child in node.Nodes)
+            foreach (var child in node.Nodes)
                 AppendNode(into, child);
         }
 
@@ -2299,45 +1539,43 @@ public class OzServerSectorsWindow : BaseForm
         return builder.ToString();
     }
 
-    // Bold category-header fonts, cached against the view font they derive from. A Font holds a
-    // GDI handle, and category nodes are created for every tree on every rebuild, so one per header
-    // would churn handles for the plugin's lifetime. Keyed because the three views could report
-    // different fonts; in practice they inherit the form's and this holds one entry. UI thread
-    // only, so no synchronisation.
-    static readonly Dictionary<Font, Font> CategoryFonts = new();
-
-    static Font GetCategoryFont(Font source)
-    {
-        if (!CategoryFonts.TryGetValue(source, out var bold))
-        {
-            bold = new Font(source, FontStyle.Bold);
-            CategoryFonts[source] = bold;
-        }
-
-        return bold;
-    }
-
-    static TreeNode CreateCategoryNode(TreeViewEx view, string name) => CreateCategoryNode(view, name, collapsible: true);
+    static SectorNode CreateCategoryNode(string name) => CreateCategoryNode(name, collapsible: true);
 
     // collapsible:false makes a plain heading rather than a dropdown: no >/v prefix and no Name, so
     // it neither toggles nor has its text rewritten. Used for Requested By/From Me, which label the
     // two halves of one short list - folding either away would hide what the controller opened the
     // window to act on.
-    static TreeNode CreateCategoryNode(TreeViewEx view, string name, bool collapsible)
+    static SectorNode CreateCategoryNode(string name, bool collapsible)
     {
-        var node = new TreeNode(collapsible ? CollapsedPrefix + name : name)
+        var node = new SectorNode(collapsible ? CollapsedPrefix + name : name)
         {
             Tag = CategoryTag,
             Name = collapsible ? name : string.Empty,
-            NodeFont = GetCategoryFont(view.Font)
+            // The Planned Changes headings each carry a swatch of the colour their sectors are
+            // shaded on the scope, read from RequestedSectorOverlay so the legend cannot drift from
+            // the highlight.
+            Swatch = name switch
+            {
+                RequestedByMeName => SwatchBrush(RequestedSectorOverlay.OutgoingColour),
+                RequestedFromMeName => SwatchBrush(RequestedSectorOverlay.IncomingColour),
+                DropSectorsName => SwatchBrush(RequestedSectorOverlay.ReleasingColour),
+                _ => null
+            }
         };
         node.ToolTipText = node.Text;
         return node;
     }
 
-    static TreeNode AddCategoryNode(TreeViewEx view, string name)
+    static System.Windows.Media.Brush SwatchBrush(System.Drawing.Color colour)
     {
-        var node = CreateCategoryNode(view, name);
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(colour.A, colour.R, colour.G, colour.B));
+        brush.Freeze();
+        return brush;
+    }
+
+    static SectorNode AddCategoryNode(SectorTree view, string name)
+    {
+        var node = CreateCategoryNode(name);
         view.Nodes.Add(node);
         return node;
     }
@@ -2533,7 +1771,7 @@ public class OzServerSectorsWindow : BaseForm
             return;
 
         // Visible also goes false while the form is being torn down, and the rebuild below touches
-        // every tree and scrollbar in the window.
+        // every list in the window.
         if (IsDisposed || Disposing)
             return;
 
@@ -2550,11 +1788,11 @@ public class OzServerSectorsWindow : BaseForm
     // clears the other two. Otherwise a highlight left in Owned or Available would keep the arrow
     // pointed at an unrelated sector while the controller works in Requested.
     //
-    // Each handler is guarded on e.Node != null: clearing a selection raises AfterSelect again with
-    // a null node, and acting on that would undo the selection just made.
-    void AvailSectorsView_AfterSelect(object? sender, TreeViewEventArgs e)
+    // Each handler is guarded on node != null: clearing a selection raises AfterSelect again with a
+    // null node, and acting on that would undo the selection just made.
+    void AvailSectorsView_AfterSelect(SectorTree tree, SectorNode? node)
     {
-        if (e.Node != null)
+        if (node != null)
         {
             _currSectorsView.SelectedNode = null;
             _requestedChangesView.SelectedNode = null;
@@ -2564,9 +1802,9 @@ public class OzServerSectorsWindow : BaseForm
         UpdateRequestActionButtons();
     }
 
-    void CurrSectorsView_AfterSelect(object? sender, TreeViewEventArgs e)
+    void CurrSectorsView_AfterSelect(SectorTree tree, SectorNode? node)
     {
-        if (e.Node != null)
+        if (node != null)
         {
             _availSectorsView.SelectedNode = null;
             _requestedChangesView.SelectedNode = null;
@@ -2576,9 +1814,9 @@ public class OzServerSectorsWindow : BaseForm
         UpdateRequestActionButtons();
     }
 
-    void RequestedChangesView_AfterSelect(object? sender, TreeViewEventArgs e)
+    void RequestedChangesView_AfterSelect(SectorTree tree, SectorNode? node)
     {
-        if (e.Node != null)
+        if (node != null)
         {
             _currSectorsView.SelectedNode = null;
             _availSectorsView.SelectedNode = null;
@@ -2645,7 +1883,7 @@ public class OzServerSectorsWindow : BaseForm
     }
 
     // The Accept button's handler - see GetRequestsToAccept for the selection rule it acts on.
-    async Task AcceptSelectedRequestsAsync(TreeNode? node)
+    async Task AcceptSelectedRequestsAsync(SectorNode? node)
     {
         try
         {
@@ -2662,7 +1900,7 @@ public class OzServerSectorsWindow : BaseForm
 
     // Reject covers both directions: it declines an incoming request (Requested From Me) and
     // cancels one of this controller's own (Requested By Me).
-    async Task RejectSelectedRequestAsync(TreeNode? node)
+    async Task RejectSelectedRequestAsync(SectorNode? node)
     {
         try
         {
@@ -2866,15 +2104,11 @@ public class OzServerSectorsWindow : BaseForm
 
         if (owned)
         {
-            // Available -> Owned. Rebuilding Available clears and re-adds every node, each a
-            // separate insert into the native tree, which reads as the list reloading. Removing
-            // the one row gives the same picture in a single operation. The signature is dropped
-            // so the next refresh still does a full, authoritative rebuild.
-            if (RemoveSectorRow(_availSectorsView, sector.Name, n => _expandedNodes.Remove(n)))
-            {
+            // Available -> Owned. Rebuilding Available redraws every row, which reads as the list
+            // reloading. Removing the one row gives the same picture. The signature is dropped so
+            // the next refresh still does a full, authoritative rebuild.
+            if (RemoveSectorRow(_availSectorsView, sector.Name))
                 _availableTreeSignature = null;
-                ConfigureAvailScrollbar();
-            }
             else
             {
                 // Nested, or already gone: rebuild, so Available does not keep a row that is now
@@ -2889,8 +2123,8 @@ public class OzServerSectorsWindow : BaseForm
             PopulateAvailableList();
         }
 
-        // Nothing stays selected after a move. Removing a row makes the native tree select the
-        // next one, which would leave the arrow pointed at a sector the controller did not choose.
+        // Nothing stays selected after a move: the arrow must not be left pointed at a sector the
+        // controller did not choose.
         _availSectorsView.SelectedNode = null;
         _currSectorsView.SelectedNode = null;
 
@@ -2908,14 +2142,6 @@ public class OzServerSectorsWindow : BaseForm
             .Where(covered => covered.Name != sector.Name)
             .Where(covered => _tracker.Owned.Any(owned => !owned.IsDummy && owned.Name == covered.Name))
             .ToList();
-
-    static GenericButton CreateRequestActionButton(string text) => new()
-    {
-        Enabled = false,
-        Margin = new Padding(2),
-        Size = new Size(100, 30),
-        Text = text,
-    };
 
     // Asks the tracker to refresh. The requests come with its sync, arrive on RequestsChanged and
     // are applied by ApplyRequests below; the tracker serialises overlapping refreshes.
@@ -3025,11 +2251,11 @@ public class OzServerSectorsWindow : BaseForm
 
     void PopulateRequestedChanges()
     {
-        var byMeNode = CreateCategoryNode(_requestedChangesView, RequestedByMeName, collapsible: false);
+        var byMeNode = CreateCategoryNode(RequestedByMeName, collapsible: false);
         AddRequestNodes(byMeNode, _requestsByMe, NoRequestsByMe, RequestListDirection.Outgoing, _stagedRequests);
 
-        var fromMeNode = CreateCategoryNode(_requestedChangesView, RequestedFromMeName, collapsible: false);
-        // Lets DrawNode flash the heading while requests are waiting - see IsFlashingHeading.
+        var fromMeNode = CreateCategoryNode(RequestedFromMeName, collapsible: false);
+        // Lets the heading flash while requests are waiting - see IsFlashingHeading.
         _fromMeHasPending = _requestsFromMe.Count > 0;
         AddRequestNodes(fromMeNode, _requestsFromMe, NoRequestsFromMe, RequestListDirection.Incoming);
 
@@ -3038,10 +2264,10 @@ public class OzServerSectorsWindow : BaseForm
         // need a SectorChangeRequest - see FindOwningRequest). Cancel withdraws them.
         // Grouped as Owned groups them: a released group is one dropdown with the members it gives
         // back nested under it.
-        var dropNode = CreateCategoryNode(_requestedChangesView, DropSectorsName, collapsible: false);
+        var dropNode = CreateCategoryNode(DropSectorsName, collapsible: false);
         var dropRoots = DropRoots();
         if (dropRoots.Count == 0)
-            dropNode.Nodes.Add(new TreeNode(NoSectorsToDrop) { NodeFont = _requestedChangesView.Font });
+            dropNode.Nodes.Add(new SectorNode(NoSectorsToDrop) { });
         foreach (var sector in dropRoots)
             dropNode.Nodes.Add(BuildDropSectorNode(sector, depth: 0));
 
@@ -3059,40 +2285,16 @@ public class OzServerSectorsWindow : BaseForm
             return;
         }
 
-        var state = CaptureTreeState(_requestedChangesView, _requestedScrollBar);
-
-        _rebuildingTree = true;
-        try
+        RebuildTree(_requestedChangesView, view => view.Nodes.AddRange(rootNodes), afterBuild: _ =>
         {
-            _requestedChangesView.BeginUpdate();
-            try
-            {
-                ForgetNodes(_requestedChangesView.Nodes);
-                _requestedChangesView.Nodes.Clear();
-                _requestedChangesView.Nodes.AddRange(rootNodes);
-
-                // Always open: they are headings, not dropdowns. Expanded during the rebuild, where
-                // _rebuildingTree permits it (see TreeView_BeforeMouseExpandCollapse).
-                foreach (var root in rootNodes)
-                    root.Expand();
-                // Drop Sectors' groups open on every rebuild, so everything Apply will give back is
-                // on screen. A group closed by hand stays closed until the next staging change.
-                ExpandDropGroups(dropNode);
-                RestoreExpandedAndSelection(_requestedChangesView, state);
-            }
-            finally
-            {
-                _requestedChangesView.EndUpdate();
-            }
-
-            ConfigureRequestedScrollbar();
-            RestoreScroll(_requestedChangesView, _requestedScrollBar, state);
-            _requestedTreeSignature = signature;
-        }
-        finally
-        {
-            _rebuildingTree = false;
-        }
+            // Always open: they are headings, not dropdowns.
+            foreach (var root in rootNodes)
+                root.Expand();
+            // Drop Sectors' groups open on every rebuild, so everything Apply will give back is on
+            // screen. A group closed by hand stays closed until the next staging change.
+            ExpandDropGroups(dropNode);
+        });
+        _requestedTreeSignature = signature;
 
         UpdateRequestActionButtons();
         UpdateArrowButton();
@@ -3124,9 +2326,9 @@ public class OzServerSectorsWindow : BaseForm
             return;
         }
 
-        var byMe = _requestedChangesView.Nodes.Cast<TreeNode>().FirstOrDefault(n => n.Text.StartsWith(RequestedByMeName, StringComparison.Ordinal))
-                   ?? _requestedChangesView.Nodes.Cast<TreeNode>().FirstOrDefault();
-        var node = byMe?.Nodes.Cast<TreeNode>().FirstOrDefault(n =>
+        var byMe = _requestedChangesView.Nodes.Cast<SectorNode>().FirstOrDefault(n => n.Text.StartsWith(RequestedByMeName, StringComparison.Ordinal))
+                   ?? _requestedChangesView.Nodes.Cast<SectorNode>().FirstOrDefault();
+        var node = byMe?.Nodes.Cast<SectorNode>().FirstOrDefault(n =>
             n.Tag is SectorChangeRequest request
             && string.Equals(request.Sector.Name, _highlightRequestSector, StringComparison.OrdinalIgnoreCase));
         if (node == null)
@@ -3137,7 +2339,7 @@ public class OzServerSectorsWindow : BaseForm
         node.EnsureVisible();
     }
 
-    void AddRequestNodes(TreeNode parent, List<SectorChangeRequest> requests, string emptyText,
+    void AddRequestNodes(SectorNode parent, List<SectorChangeRequest> requests, string emptyText,
         RequestListDirection direction, List<SectorsVolumes.Sector>? staged = null)
     {
         // Staged rows first. They are tagged with the sector, not a request, so IsStagedNode marks
@@ -3147,10 +2349,9 @@ public class OzServerSectorsWindow : BaseForm
             foreach (var sector in staged.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
             {
                 var text = LeafText(FormatSectorText(sector));
-                parent.Nodes.Add(new TreeNode(text)
+                parent.Nodes.Add(new SectorNode(text)
                 {
                     Tag = sector,
-                    NodeFont = _requestedChangesView.Font,
                     ToolTipText = text
                 });
             }
@@ -3159,7 +2360,7 @@ public class OzServerSectorsWindow : BaseForm
         if (requests.Count == 0)
         {
             if (staged == null || staged.Count == 0)
-                parent.Nodes.Add(new TreeNode(emptyText) { NodeFont = _requestedChangesView.Font });
+                parent.Nodes.Add(new SectorNode(emptyText) { });
 
             return;
         }
@@ -3178,7 +2379,7 @@ public class OzServerSectorsWindow : BaseForm
     //
     // Only the node this returns carries Tag = request, which is what a selection resolves to -
     // directly, or through FindOwningRequest for one of the informational rows nested below it.
-    TreeNode BuildRequestNode(SectorChangeRequest request, RequestListDirection direction)
+    SectorNode BuildRequestNode(SectorChangeRequest request, RequestListDirection direction)
     {
         var text = $"{request.Sector.Name} - {request.Sector.FullName} ({request.Controller})";
         // A flow position only asks for someone else's airspace to cover it for a while (see
@@ -3186,7 +2387,7 @@ public class OzServerSectorsWindow : BaseForm
         // relief rather than a handover for good.
         if (direction == RequestListDirection.Incoming && PrimaryPosition.IsFlowCallsign(request.Controller))
             text += " - FMP relief cover (temporary)";
-        var node = new TreeNode { Tag = request, NodeFont = _requestedChangesView.Font };
+        var node = new SectorNode { Tag = request };
 
         // See BuildOwnedSectorNodeCore for why this is TryGetValue rather than an indexer.
         if (request.Sector.SubSectors.Count > 0 && SectorsVolumes.SectorGroupings.TryGetValue(request.Sector, out var children))
@@ -3196,7 +2397,7 @@ public class OzServerSectorsWindow : BaseForm
                 if (ReferenceEquals(child, request.Sector))
                 {
                     var selfText = LeafText(FormatSectorText(child));
-                    node.Nodes.Add(new TreeNode(selfText) { NodeFont = node.NodeFont, ToolTipText = selfText });
+                    node.Nodes.Add(new SectorNode(selfText) { ToolTipText = selfText });
                     continue;
                 }
 
@@ -3213,10 +2414,10 @@ public class OzServerSectorsWindow : BaseForm
     // The same recursion, self-reference leaf and depth bound as BuildOwnedSectorNodeCore, but
     // never tagged: these rows only show what a primary's request also covers, and are not
     // actionable themselves. Returns null when the branch no longer belongs to the transfer.
-    TreeNode? BuildRequestDescendantNode(SectorsVolumes.Sector sector, SectorChangeRequest request,
+    SectorNode? BuildRequestDescendantNode(SectorsVolumes.Sector sector, SectorChangeRequest request,
         RequestListDirection direction, int depth = 0)
     {
-        var node = new TreeNode { NodeFont = _requestedChangesView.Font };
+        var node = new SectorNode { };
         var includeSelf = RequestCoversSector(sector, request, direction);
 
         // See BuildOwnedSectorNodeCore for why this is TryGetValue rather than an indexer.
@@ -3229,7 +2430,7 @@ public class OzServerSectorsWindow : BaseForm
                     if (includeSelf)
                     {
                         var selfText = LeafText(FormatSectorText(child));
-                        node.Nodes.Add(new TreeNode(selfText) { NodeFont = node.NodeFont, ToolTipText = selfText });
+                        node.Nodes.Add(new SectorNode(selfText) { ToolTipText = selfText });
                     }
 
                     continue;
@@ -3280,45 +2481,44 @@ public class OzServerSectorsWindow : BaseForm
         var selected = _requestedChangesView.SelectedNode;
         var actionable = !_requestActionRunning && !_applyRunning;
 
-        _acceptButton.Visible = !IsObserver;
-        _rejectButton.Visible = !IsObserver;
+        _view.ActionButtons.Visibility = IsObserver ? Visibility.Collapsed : Visibility.Visible;
 
         if (ReleaseModeSelected)
         {
-            _acceptButton.Text = "Accept";
-            _rejectButton.Text = "Reject";
+            _acceptButton.Content = "Accept";
+            _rejectButton.Content = "Reject";
             var connected = actionable && Network.IsConnected;
-            _acceptButton.Enabled = connected && GetRequestsToAccept(selected).Count > 0;
-            _rejectButton.Enabled = connected
+            _acceptButton.IsEnabled = connected && GetRequestsToAccept(selected).Count > 0;
+            _rejectButton.IsEnabled = connected
                                     && (IsRequestHeading(selected)
                                         ? RequestsUnderHeading(selected!).Count > 0
                                         : FindOwningRequest(selected) != null);
             return;
         }
 
-        _acceptButton.Text = "Apply Changes";
-        _acceptButton.Enabled = actionable && HasStagedEdits;
+        _acceptButton.Content = "Apply Changes";
+        _acceptButton.IsEnabled = actionable && HasStagedEdits;
 
         // A request selected - staged, or sent and waiting: Cancel acts on that request alone.
         if (SelectedStagedRequest() != null)
         {
-            _rejectButton.Text = "Cancel Request";
-            _rejectButton.Enabled = actionable;
+            _rejectButton.Content = "Cancel Request";
+            _rejectButton.IsEnabled = actionable;
         }
         else if (OwnRequestSelected(selected))
         {
-            _rejectButton.Text = "Cancel Request";
-            _rejectButton.Enabled = actionable && Network.IsConnected;
+            _rejectButton.Content = "Cancel Request";
+            _rejectButton.IsEnabled = actionable && Network.IsConnected;
         }
         else
         {
-            _rejectButton.Text = "Cancel";
-            _rejectButton.Enabled = actionable && HasStagedEdits;
+            _rejectButton.Content = "Cancel";
+            _rejectButton.IsEnabled = actionable && HasStagedEdits;
         }
     }
 
     // A request this controller sent, or the Request Sector Jurisdiction heading with some under it.
-    bool OwnRequestSelected(TreeNode? selected)
+    bool OwnRequestSelected(SectorNode? selected)
     {
         if (CategoryNameOf(selected) != RequestedByMeName)
             return false;
@@ -3352,15 +2552,15 @@ public class OzServerSectorsWindow : BaseForm
 
     // The "Requested From Me" / "Requested By Me" headings themselves, as opposed to a row under
     // one.
-    static bool IsRequestHeading(TreeNode? node) =>
+    static bool IsRequestHeading(SectorNode? node) =>
         node != null && ReferenceEquals(node.Tag, CategoryTag)
         && (node.Text == RequestedFromMeName || node.Text == RequestedByMeName);
 
     // The requests already sent that are listed under a heading. Read off the rendered rows, like
     // GetRequestsToAccept, so it acts only on what is on screen: a placeholder row carries no
     // request, and a staged one is tagged with a Sector (Cancel withdraws those).
-    static List<SectorChangeRequest> RequestsUnderHeading(TreeNode heading) =>
-        heading.Nodes.Cast<TreeNode>()
+    static List<SectorChangeRequest> RequestsUnderHeading(SectorNode heading) =>
+        heading.Nodes.Cast<SectorNode>()
             .Select(n => n.Tag as SectorChangeRequest)
             .Where(r => r != null)
             .Select(r => r!)
@@ -3369,7 +2569,7 @@ public class OzServerSectorsWindow : BaseForm
     // Reject on a heading. Incoming requests go as one batch, so a grouped request is not left
     // half answered. Outgoing ones have no batch call and are cancelled one by one; one failing
     // does not stop the rest.
-    async Task RejectAllUnderHeadingAsync(TreeNode heading)
+    async Task RejectAllUnderHeadingAsync(SectorNode heading)
     {
         if (!Network.IsConnected || _requestActionRunning || _applyRunning)
             return;
@@ -3435,7 +2635,7 @@ public class OzServerSectorsWindow : BaseForm
     //   - the "Requested From Me" header  -> every incoming request, accepted as one batch
     //   - a request row (or any of the informational sub-sector rows under it) -> just that one
     //   - anything else (an outgoing request, the empty placeholder) -> nothing, Accept greyed out
-    static List<SectorChangeRequest> GetRequestsToAccept(TreeNode? selected)
+    static List<SectorChangeRequest> GetRequestsToAccept(SectorNode? selected)
     {
         if (selected == null)
             return new List<SectorChangeRequest>();
@@ -3444,7 +2644,7 @@ public class OzServerSectorsWindow : BaseForm
         // controller is looking at. The "No incoming requests" placeholder carries no Tag and
         // contributes nothing.
         if (ReferenceEquals(selected.Tag, CategoryTag) && selected.Text == RequestedFromMeName)
-            return selected.Nodes.Cast<TreeNode>()
+            return selected.Nodes.Cast<SectorNode>()
                 .Select(n => n.Tag as SectorChangeRequest)
                 .Where(r => r != null)
                 .Select(r => r!)
@@ -3460,7 +2660,7 @@ public class OzServerSectorsWindow : BaseForm
     // The request a node belongs to: the node itself when it carries the Tag, otherwise the nearest
     // ancestor that does. A request against a primary renders its covered sub-sectors as untagged
     // rows underneath it (see BuildRequestDescendantNode).
-    static SectorChangeRequest? FindOwningRequest(TreeNode? node)
+    static SectorChangeRequest? FindOwningRequest(SectorNode? node)
     {
         for (var current = node; current != null; current = current.Parent)
         {
@@ -3473,7 +2673,7 @@ public class OzServerSectorsWindow : BaseForm
 
     // The name of the category header a node sits under, at any depth - taken from its top-level
     // ancestor.
-    static string? CategoryNameOf(TreeNode? node)
+    static string? CategoryNameOf(SectorNode? node)
     {
         var top = node;
         while (top?.Parent != null)

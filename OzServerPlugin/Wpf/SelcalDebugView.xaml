@@ -1,0 +1,53 @@
+<!--
+    The content of SelcalDebugWindow: the sample codes down the left; along the top a code box and
+    Check / Play / Transmit; under them, what each one reports. Fills the window, which can be resized.
+-->
+<wpf:VatSysView
+    x:Class="OzServerPlugin.Wpf.SelcalDebugView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolbox="clr-namespace:vatSysToolbox"
+    xmlns:wpf="clr-namespace:OzServerPlugin.Wpf">
+
+    <Grid Margin="6">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="190" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ListBox x:Name="Samples" Grid.Column="0" Grid.Row="0" Grid.RowSpan="2" Margin="0,0,8,0"
+                 ItemContainerStyle="{StaticResource SelectableListBoxItemStyle}"
+                 FontSize="{x:Static wpf:VatSysFonts.WinSmall}" />
+
+        <!-- The window font rather than GenericButton's larger one: a debug tool's toolbar, kept to one row. -->
+        <StackPanel Grid.Column="1" Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8"
+                    TextElement.FontSize="{x:Static wpf:VatSysFonts.WinSmall}">
+            <StackPanel.Resources>
+                <Style TargetType="{x:Type Button}" BasedOn="{StaticResource {x:Type Button}}">
+                    <Setter Property="FontSize" Value="{x:Static wpf:VatSysFonts.WinSmall}" />
+                </Style>
+            </StackPanel.Resources>
+            <TextBlock Text="Code" Margin="0,0,8,0" Style="{StaticResource InteractiveTextStyle}" />
+            <TextBox x:Name="Code" Width="80" Height="24" MaxLength="8" CharacterCasing="Upper" Padding="2,0" />
+            <Button x:Name="CheckButton" Content="Check" Width="64" Height="24" Margin="8,0,0,0" />
+            <Button x:Name="PlayButton" Content="Play" Width="64" Height="24" Margin="6,0,0,0" />
+            <Button x:Name="TransmitButton" Height="24" Margin="6,0,0,0">
+                <TextBlock Text="Transmit on air" Margin="6,0" />
+            </Button>
+        </StackPanel>
+
+        <!--
+            Monospaced so the per-tone columns of Check's report line up. Read-only, on the strip
+            colours, as the WinForms version had it.
+        -->
+        <TextBox x:Name="Output" Grid.Column="1" Grid.Row="1" Style="{StaticResource MultilineTextBoxStyle}"
+                 IsReadOnly="True"
+                 FontFamily="Consolas" FontWeight="Normal" FontSize="12"
+                 TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto"
+                 Background="{toolbox:VatSysColour StripBackground}" Foreground="{toolbox:VatSysColour StripText}" />
+    </Grid>
+</wpf:VatSysView>

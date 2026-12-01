@@ -1,0 +1,69 @@
+<UserControl x:Class="vatSysToolbox.Controls.CustomScrollBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:vatSysToolbox.Controls"
+             xmlns:local="clr-namespace:vatSysToolbox"
+             mc:Ignorable="d" 
+             d:DesignHeight="80"
+             Loaded="UserControl_Loaded">
+    
+    <!-- Single beveled border containing all scrollbar elements -->
+    <controls:BeveledBorder
+        BevelType="Sunken"
+        BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+        <Border Background="{local:VatSysColour WindowButtonSelected}" Padding="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="14"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="14"/>
+                </Grid.RowDefinitions>
+
+                <!--
+                    Scroll up button area. With the padding and the margin of the track, each button is 16 x 16, the
+                    same as in vatSys. The chevrons are 12 x 12, at the center of the button, with 2 pixels on each
+                    side. (vatSys uses 13 x 13 chevrons, 1 pixel to the right of the center.)
+                -->
+                <controls:Chevron
+                    Grid.Row="0"
+                    x:Name="PART_ScrollUpButton"
+                    Width="12"
+                    Height="12"
+                    Direction="Up"
+                    Foreground="{local:VatSysColour WindowBackground}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center" />
+
+                <!-- Scroll track area -->
+                <Grid Grid.Row="1" x:Name="PART_Track" Background="Transparent" Margin="0,1,0,1">
+                    <!-- Scroll thumb with gray background for beveling -->
+                    <Border
+                        x:Name="PART_Thumb"
+                        Background="{local:VatSysColour WindowBackground}"
+                        Height="20"
+                        VerticalAlignment="Top">
+                        <controls:BeveledBorder
+                            BevelType="Raised"
+                            BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                            <Border Background="{local:VatSysColour WindowBackground}" />
+                        </controls:BeveledBorder>
+                    </Border>
+                </Grid>
+
+                <!-- Scroll down button area -->
+                <controls:Chevron
+                    Grid.Row="2"
+                    x:Name="PART_ScrollDownButton"
+                    Width="12"
+                    Height="12"
+                    Background="Transparent"
+                    Direction="Down"
+                    Foreground="{local:VatSysColour WindowBackground}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </controls:BeveledBorder>
+</UserControl>

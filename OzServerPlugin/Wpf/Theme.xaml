@@ -1,0 +1,163 @@
+<!--
+    The resources every view in the plugin uses: vatSysToolbox's Styles.xaml (ThirdParty\vatSysToolbox),
+    plus the few looks it does not have. There is no WPF Application in vatSys to hold app-wide
+    resources, so every view merges this into its own resources - see VatSysView, which every view
+    derives from.
+
+    A class (x:Class) rather than a Source URI, so it is found whatever the assembly is called -
+    tools\WindowShots compiles these same files into its own exe.
+-->
+<ResourceDictionary
+    x:Class="OzServerPlugin.Wpf.Theme"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolbox="clr-namespace:vatSysToolbox"
+    xmlns:controls="clr-namespace:vatSysToolbox.Controls"
+    xmlns:wpf="clr-namespace:OzServerPlugin.Wpf">
+
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="../ThirdParty/vatSysToolbox/Styles.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+
+    <!--
+        A Button in vatSys's look. Styles.xaml keys its button style rather than applying it to every
+        button, so this does - in GenericButton's font (MMI.eurofont_sml), which is a size larger
+        than the window font Styles.xaml gives buttons, so the plugin's buttons match vatSys's.
+        Styles.xaml's button template does not apply Padding; a button that needs room either side
+        of its label sets it with a margin on the label (see MessageView.AddButton).
+    -->
+    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource ButtonBaseStyle}">
+        <Setter Property="FontSize" Value="{x:Static wpf:VatSysFonts.Small}" />
+        <Setter Property="TextBlock.LineHeight" Value="{x:Static wpf:VatSysFonts.Small}" />
+    </Style>
+    <Style TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource ToggleButtonBaseStyle}">
+        <Setter Property="FontSize" Value="{x:Static wpf:VatSysFonts.Small}" />
+        <Setter Property="TextBlock.LineHeight" Value="{x:Static wpf:VatSysFonts.Small}" />
+    </Style>
+
+    <!-- The root of every view: the window background, and text drawn as vatSys's GDI draws it. -->
+    <Style x:Key="ViewStyle" TargetType="{x:Type UserControl}">
+        <Setter Property="Background" Value="{toolbox:VatSysColour WindowBackground}" />
+        <Setter Property="Foreground" Value="{toolbox:VatSysColour GenericText}" />
+        <Setter Property="FontFamily" Value="{x:Static toolbox:VatSysFont.Family}" />
+        <Setter Property="FontSize" Value="{x:Static toolbox:VatSysFont.Size}" />
+        <Setter Property="FontWeight" Value="{x:Static toolbox:VatSysFont.Weight}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <!--
+            Terminus is a bitmap font in a TrueType file. Display formatting and aliased rendering put
+            each glyph on whole pixels, unsmoothed, which is how vatSys's own GDI text looks; WPF's
+            default smoothing turns it grey and soft.
+        -->
+        <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Aliased" />
+    </Style>
+
+    <!--
+        A row in a list that can be selected: a filled bar in WindowButtonSelected behind
+        WindowBackground text when selected, the inversion vatSys's own lists and menus use.
+        Styles.xaml's ListBoxItem has no selected look at all.
+    -->
+    <Style x:Key="SelectableListBoxItemStyle" TargetType="{x:Type ListBoxItem}">
+        <Setter Property="Foreground" Value="{toolbox:VatSysColour InteractiveText}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="2,0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{toolbox:VatSysColour WindowButtonSelected}" />
+                            <Setter Property="Foreground" Value="{toolbox:VatSysColour WindowBackground}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!--
+        A row of a SectorTree (the Sector Configuration window's lists), drawn as the WinForms tree's
+        DrawNode drew it: InteractiveText on the window background; the selected row a full-width
+        WindowButtonSelected bar behind WindowBackground text; a flagged row (staged, or the
+        flashing heading) in WindowWarning whether selected or not; and, after a Planned Changes
+        heading, the swatch of the colour its sectors are shaded on the scope.
+    -->
+    <Style x:Key="SectorTreeRowStyle" TargetType="{x:Type ListBoxItem}">
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Foreground" Value="{toolbox:VatSysColour InteractiveText}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="ToolTip" Value="{Binding ToolTipText}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                    <Border x:Name="Bar" Background="Transparent">
+                        <StackPanel Orientation="Horizontal" Margin="{Binding Indent}">
+                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center"
+                                       Foreground="{TemplateBinding Foreground}" />
+                            <Border x:Name="Swatch" Width="10" Height="10" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    Background="{Binding Swatch}" BorderBrush="#B4000000" BorderThickness="1"
+                                    Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                            <Setter TargetName="Bar" Property="Background" Value="{toolbox:VatSysColour WindowButtonSelected}" />
+                            <Setter Property="Foreground" Value="{toolbox:VatSysColour WindowBackground}" />
+                        </DataTrigger>
+                        <!-- After IsSelected, so a staged row keeps its colour under the bar. -->
+                        <DataTrigger Binding="{Binding IsFlagged}" Value="True">
+                            <Setter Property="Foreground" Value="{toolbox:VatSysColour WindowWarning}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding HasSwatch}" Value="True">
+                            <Setter TargetName="Swatch" Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="{x:Type wpf:SectorTree}" BasedOn="{StaticResource {x:Type ListBox}}">
+        <Setter Property="ItemContainerStyle" Value="{StaticResource SectorTreeRowStyle}" />
+        <Setter Property="Background" Value="{toolbox:VatSysColour WindowBackground}" />
+    </Style>
+
+    <!--
+        A text box of several lines: Styles.xaml's sunken box, with vatSys's scroll bar beside it in
+        place of the Windows one.
+    -->
+    <Style x:Key="MultilineTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource TextBoxBaseStyle}">
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="AcceptsReturn" Value="True" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type TextBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="21" />
+                        </Grid.ColumnDefinitions>
+                        <controls:BeveledBorder Grid.Column="0" Margin="0,0,1,0" BevelType="Sunken"
+                                                BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                            <Border Background="{TemplateBinding Background}">
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="2"
+                                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                            </Border>
+                        </controls:BeveledBorder>
+                        <controls:CustomScrollBar Grid.Column="1" Margin="1,0,0,0"
+                                                  ScrollViewer="{Binding ElementName=PART_ContentHost}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

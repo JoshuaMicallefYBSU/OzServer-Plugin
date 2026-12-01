@@ -14,7 +14,7 @@ public class SectorNoticeWindow : SectorMessageWindow
     {
         Name = nameof(SectorNoticeWindow);
 
-        AddButtonRow(CreateButton("OK", Close));
+        AddButton("OK", Close);
     }
 
     // A notice whose one button does something rather than dismissing it - the update notice and
@@ -25,6 +25,6 @@ public class SectorNoticeWindow : SectorMessageWindow
     {
         Name = nameof(SectorNoticeWindow);
 
-        AddButtonRow(CreateButton(actionText, onAction));
+        AddButton(actionText, onAction);
     }
 }

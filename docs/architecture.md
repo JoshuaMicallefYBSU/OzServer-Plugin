@@ -103,8 +103,12 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `SectorConflictPromptWindow.cs` | vatSys-styled Accept/Reject prompt |
 | `SectorNoticeWindow.cs` | One-way notice with an OK button |
 | `SectorMessageWindow.cs` | Shared chrome for the two dialogs above |
-| `ToggleGenericButton.cs` | A `GenericButton` that can be held depressed |
+| `ArrivalListWindow.cs` | OzServer's Arrival List, in place of vatSys's own |
+| `DeveloperMessageWindow.cs` · `DeveloperReplyWindow.cs` | A message from the OzServer team, and the reply to it |
+| `SelcalDebugWindow.cs` | SELCAL32 checks, playback and transmit |
 | `NotificationSound.cs` | The incoming-request tone |
+| `Wpf\` | The windows' WPF content: `WpfForm` (the host), `Theme.xaml`, each window's view, `SectorTree` |
+| `ThirdPartyatSysToolbox\` | vatSysToolbox's WPF styles and controls (MIT), compiled in - see its README |
 
 ### Scope drawing
 
@@ -298,8 +302,13 @@ listed before `Plugins\OzServer-Plugin\`, so it would shadow a launcher install 
 
 ## Matching the vatSys look
 
-Every window is a `BaseForm` and takes its palette from `Colours.GetColour`, so it follows the
-loaded profile.
+Every window's frame is vatSys's own `BaseForm` (title bar, buttons, border, title flashing,
+`ShowWithPlacement`), and its content is WPF: `Wpf\WpfForm` puts an `ElementHost` holding the
+window's view inside the frame. The styles and controls come from
+[vatSysToolbox](https://github.com/YuKitsune/vatSysToolbox), compiled into the plugin from
+`ThirdPartyatSysToolbox` rather than taken as its NuGet package (see that folder's README), and
+`Wpf\Theme.xaml` adds what it lacks. Colours come from the loaded profile through
+`{toolbox:VatSysColour ...}` (or `VatSysColours.GetColour` in code), so they follow it.
 
 | Element | Colour identity |
 | --- | --- |
@@ -307,15 +316,21 @@ loaded profile.
 | Labels | `GenericText` |
 | Text boxes, trees, the message pane | `InteractiveText` |
 | Staged rows, flashing headings | `WindowWarning` |
-| Buttons | `GenericButton`'s own defaults |
+| Selected rows | `WindowButtonSelected` behind `WindowBackground` text |
+| Buttons | Styles.xaml's bevelled button, `WindowButtonDepressed` when pressed |
 
 Rules for anything that touches styling:
 
-- **Never set `BackColor` on a `GenericButton`.** It paints itself and applies its own hover and
-  pressed states.
-- **Do not set `Font` on vatSys controls.** They already default to the right face and size. Where
-  a plain WinForms control needs a font, take it from `MMI.eurofont_winsml` or
-  `MMI.eurofont_winverysml`.
+- **A view derives from `Wpf\VatSysView`.** There is no WPF `Application` in vatSys to hold
+  app-wide resources; `VatSysView` merges `Theme` into each view, sets the window background and
+  font, and turns off WPF's text smoothing so Terminus draws as vatSys's GDI text does.
+- **Fonts come from `VatSysFont` and `Wpf\VatSysFonts`**, which read `MMI.eurofont_*`: the window
+  font (16 px) for lists and labels, `VatSysFonts.Small` (18 px, GenericButton's) for buttons,
+  `VatSysFonts.WinVerySmall` (14 px) for the dialogs' messages.
+- **vatSys runs without DPI scaling**, so a WPF unit is a screen pixel, and pixel sizes carried
+  over from the WinForms windows mean the same thing.
+- **Focus a WPF control with `WpfForm.FocusWhenShown`**, not by focusing the `ElementHost`: WPF has
+  to move Windows' focus itself, or keys go nowhere.
 - **Show windows with `ShowWithPlacement(owner)`**, which restores the last position and size,
   keyed on `Control.Name` — so every form needs a unique `Name`.
 - **Use `SectorConflictPromptWindow` or `SectorNoticeWindow`, never `MessageBox`**, which ignores
@@ -328,7 +343,7 @@ Rules for anything that touches styling:
 - **Plugins are discovered with MEF.** Implementing `IPlugin` is not enough; the class also needs
   `[Export(typeof(IPlugin))]`.
 - **Only one copy of each assembly may be visible to vatSys.** The project references
-  `vatSys.exe`, `VATSYSControls.dll`, `Newtonsoft.Json.dll` and `RossCarlson.Vatsim.Network.dll`
+  `vatSys.exe`, `Newtonsoft.Json.dll` and `RossCarlson.Vatsim.Network.dll`
   with `Private=False`, and builds to a flat folder. A second copy beside the plugin makes MEF see
   two `IPlugin` types, and the plugin silently fails to load.
 - **`SectorsVolumes.Sector` overrides `Equals` and `GetHashCode` but not `==`.** Two instances of
