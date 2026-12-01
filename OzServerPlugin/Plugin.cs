@@ -55,6 +55,8 @@ public class Plugin : IPlugin
     readonly ArrivalListSync _arrivalListSync;
     readonly ExternalControl _externalControl;
     SelcalDebugWindow? _selcalDebugWindow;
+    // Hands an aircraft to a sector rather than a controller - see HandoffRouting. Made on first use.
+    HandoffWindow? _handoffWindow;
     // Driven by Network's events: a position is handed back whether or not the Sectors window was
     // ever opened.
     readonly PrimaryPositionWatcher _primaryPositionWatcher;
@@ -231,6 +233,21 @@ public class Plugin : IPlugin
             else
                 Apply();
         };
+
+        // Under Tools, beside vatSys's own working tools: it acts on traffic. One of
+        // _ozServerMenuItems, since who covers a sector comes from OzServer.
+        var handoffItem = new ToolStripMenuItem("OzServer Handoff");
+        handoffItem.Click += (_, _) =>
+        {
+            if (_handoffWindow == null || _handoffWindow.IsDisposed)
+                _handoffWindow = new HandoffWindow(_ownershipTracker, _fdrSync);
+            ShowWindow(_handoffWindow);
+        };
+        MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
+            CustomToolStripMenuItemWindowType.Main,
+            CustomToolStripMenuItemCategory.Tools,
+            handoffItem));
+        _ozServerMenuItems.Add(handoffItem);
 
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items

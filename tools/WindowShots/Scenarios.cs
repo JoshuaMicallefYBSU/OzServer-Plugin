@@ -70,6 +70,7 @@ static class Scenarios
         await Try("developer message", DeveloperMessage);
         await Try("developer reply", DeveloperReply);
         await Try("selcal debug", SelcalDebug);
+        await Try("handoff", Handoff);
     }
 
     static async Task Try(string what, Func<Task> scenario)
@@ -449,5 +450,51 @@ static class Scenarios
         Shots.Save(window, "selcal-debug");
         window.Close();
         await Task.Delay(300);
+    }
+
+    // ---- handoff ------------------------------------------------------------------------------
+
+    // Mungo (ML-MUN_CTR) is extended over Yarrowee: an aircraft handed to YWE goes to him. Not
+    // handed off here - that would send a handoff over the fake connection - only shown.
+    static async Task Handoff()
+    {
+        foreach (var callsign in new[] { "VOZ1234", "QFA401", "JST771" })
+            Mine(callsign);
+
+        // Who each kind of sector routes to, for the log.
+        foreach (var name in new[] { "YWE", "MUN", "CNK", "HUO", "BLA", "AUG" })
+        {
+            var route = HandoffRouting.Resolve(Sector(name), _tracker);
+            Console.WriteLine($"Handoff into {name}: {route.Kind}, {route.Controller ?? "-"} via {route.Address?.Name ?? "-"} - {route.Reason}");
+        }
+
+        // No FdrSync of its own: nothing here pushes, and its constructor would start timers.
+        var fdrSync = (FdrSync)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FdrSync));
+        var window = new HandoffWindow(_tracker, fdrSync);
+        window.Show(Shots.Host);
+        Shots.SquareCorners(window);
+        await Task.Delay(600);
+
+        var view = (HandoffView)Shots.Get(typeof(HandoffWindow), window, "_view")!;
+        view.Aircraft.SelectedItem = view.Aircraft.Items.OfType<HandoffAircraftRow>().First(r => r.Callsign == "VOZ1234");
+        view.Filter.Text = "Y";
+        await Task.Delay(300);
+        view.Sectors.SelectedItem = view.Sectors.Items.OfType<HandoffSectorRow>().First(r => r.Route.Target.Name == "YWE");
+        await Task.Delay(400);
+        Shots.Save(window, "handoff-window");
+        Console.WriteLine($"Handoff status: {view.Status.Text} (Hand Off enabled: {view.HandOffButton.IsEnabled})");
+
+        window.Close();
+        await Task.Delay(200);
+        window.Dispose();
+    }
+
+    // A flight plan tracked by this controller, with no radar track.
+    static void Mine(string callsign)
+    {
+        var fdr = (FDP2.FDR)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FDP2.FDR));
+        Shots.Set(typeof(FDP2.FDR), fdr, "callsign", callsign);
+        Shots.Set(typeof(FDP2.FDR), fdr, "trackingcontroller", new NetworkATC { Callsign = Me });
+        ((List<FDP2.FDR>)Shots.Get(typeof(FDP2), null, "fdrs")!).Add(fdr);
     }
 }

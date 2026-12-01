@@ -6,6 +6,15 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Added
+
+- **Hand an aircraft to a sector, not a controller.** Tools > OzServer Handoff lists your aircraft
+  and every sector, each with who covers it right now. Pick the aircraft and the sector it is going
+  into - Moree, say, while Armidale is extending over it - and Hand Off gives it to that controller
+  (BN-ARL_CTR), as vatSys's own handoff, without you having to know who has Moree. Who covers a
+  sector comes from OzServer first, then from who is online. The aircraft list follows the track
+  selected on the scope. A first version, to build on.
+
 ### Changed
 
 - **The plugin's windows are drawn with WPF.** The Sector Configuration window, the Arrival List,
