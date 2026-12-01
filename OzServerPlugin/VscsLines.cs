@@ -56,6 +56,10 @@ static class VscsLines
     // VSCSFrequenciesChanged, and ApplyPending can switch another line on from inside it.
     [ThreadStatic] static VSCSFrequency? _removingLine;
 
+    // Whether a line, by name, is one a reconnect has yet to put back on Transmit. Set by
+    // AfvSectorClaimer.
+    public static Func<string, bool>? AwaitingRestore { private get; set; }
+
     public static bool IsRemoving(VSCSFrequency line) => ReferenceEquals(_removingLine, line);
 
     static void RemoveLine(VSCSFrequency line)
@@ -137,8 +141,9 @@ static class VscsLines
 
     // The lines of sub-sectors this controller now works through their primary's line (issue #11):
     // the airspace is answered on the primary's frequency, so they only clog the panel. Left alone:
-    // a line that is transmitting (the controller chose to), the logon station's, one waiting to be
-    // switched on, and a sub-sector somebody else holds (a neighbour's frequency worth keeping).
+    // a line that is transmitting (the controller chose to) or was before a reconnect that has yet to
+    // put it back, the logon station's, one waiting to be switched on, and a sub-sector somebody else
+    // holds (a neighbour's frequency worth keeping).
     //
     // Also what keeps VatpacPlugin's Sectors.CheckActive off them: it drops any controlled sector
     // whose line is on the panel without transmitting, and every tag inside it with it (PHR, on
@@ -169,7 +174,7 @@ static class VscsLines
                                   && !waiting.Contains(station, StringComparer.OrdinalIgnoreCase))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var line in Audio.VSCSFrequencies.Where(f => stations.Contains(f.Name) && !f.Transmit).ToList())
+            foreach (var line in Audio.VSCSFrequencies.Where(f => stations.Contains(f.Name) && !f.Transmit && AwaitingRestore?.Invoke(f.Name) != true).ToList())
             {
                 try
                 {

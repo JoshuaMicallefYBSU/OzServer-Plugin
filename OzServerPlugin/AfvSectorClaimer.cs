@@ -65,6 +65,11 @@ public class AfvSectorClaimer
     readonly HashSet<string> _transmitToRestore = new(StringComparer.OrdinalIgnoreCase);
     int _transmitRestoreAttemptsLeft;
 
+    // Keeps the memory from ageing out under a controller who leaves the panel alone - see
+    // VscsTransmitMemory.Touch.
+    static readonly TimeSpan MemoryTouchInterval = TimeSpan.FromMinutes(1);
+    readonly System.Threading.Timer _memoryTouchTimer;
+
     public AfvSectorClaimer(OzServerOwnershipTracker tracker)
     {
         _tracker = tracker;
@@ -98,6 +103,9 @@ public class AfvSectorClaimer
             _ => RunOnUiThread(RetryInit), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
         _transmitRestoreTimer = new System.Threading.Timer(
             _ => RunOnUiThread(RetryTransmitRestore), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+        _memoryTouchTimer = new System.Threading.Timer(
+            _ => RunOnUiThread(TouchMemory), null, MemoryTouchInterval, MemoryTouchInterval);
+        VscsLines.AwaitingRestore = name => _transmitToRestore.Contains(name);
         ResubscribeTransmitChanged();
     }
 
@@ -174,6 +182,7 @@ public class AfvSectorClaimer
     void ResubscribeTransmitChanged()
     {
         var current = Audio.VSCSFrequencies;
+        var cameOnUnseen = false;
 
         foreach (var freq in _subscribed.Keys.Except(current).ToList())
         {
@@ -187,7 +196,19 @@ public class AfvSectorClaimer
             freq.TransmitChanged += OnLineStateChanged;
             freq.ReceiveChanged += OnReceiveChanged;
             _subscribed[freq] = freq.Transmit || freq.Receive;
+            cameOnUnseen |= freq.Transmit;
         }
+
+        // VscsLines switches a line on inside the event that announces it, before this has
+        // subscribed to it, so no TransmitChanged of it was seen and it was never remembered.
+        if (cameOnUnseen && !OzServerMode.Disabled)
+            VscsTransmitMemory.Remember(_transmitToRestore);
+    }
+
+    static void TouchMemory()
+    {
+        if (!OzServerMode.Disabled && Network.IsConnected && !NetworkIdentity.IsObserver)
+            VscsTransmitMemory.Touch();
     }
 
     // What the two handlers do, contained: vatSys raises these events from inside its own VSCS click
@@ -257,7 +278,7 @@ public class AfvSectorClaimer
 
         // After CheckActive, so what is written is the state the press has settled into. Saved on
         // every change rather than on disconnect - see VscsTransmitMemory.
-        VscsTransmitMemory.Remember();
+        VscsTransmitMemory.Remember(_transmitToRestore);
     }
 
     // Starts putting back the frequencies this callsign was transmitting on before it dropped.
@@ -274,7 +295,10 @@ public class AfvSectorClaimer
         // Read once, at connect. Re-reading it on every attempt would pick up the memory this
         // session is itself writing (OnLineStateChanged saves on every change), so a restore the
         // controller undid would keep coming back.
-        foreach (var line in VscsTransmitMemory.Recall(Network.Me?.Callsign))
+        //
+        // By Network.Callsign, which is correct at once: Network.Me can still be null just after
+        // Connected, and the memory would then be passed over for the whole session.
+        foreach (var line in VscsTransmitMemory.Recall(Network.Callsign))
             _transmitToRestore.Add(line);
 
         if (_transmitToRestore.Count == 0)
@@ -305,18 +329,28 @@ public class AfvSectorClaimer
 
         if (_transmitToRestore.Count == 0 || --_transmitRestoreAttemptsLeft <= 0)
         {
-            // Whatever is left was not this controller's to take back - a sector somebody else
-            // picked up while they were away, or a line the panel no longer has. Logged, so a
+            // Whatever is left was not this controller's to take back (a sector somebody else picked
+            // up while they were away), or is theirs but never got a line. Logged with which, so a
             // frequency missing after a reconnect can be explained.
             if (_transmitToRestore.Count > 0)
+            {
+                var left = _transmitToRestore.OrderBy(n => n).ToArray();
+                var owned = left
+                    .Where(n => SectorsVolumes.Sectors.Any(s => s.Callsign == n && _tracker.IsMine(s)))
+                    .ToArray();
                 ActionLog.Log("Primary",
-                    $"Did not put back transmit on {string.Join(", ", _transmitToRestore.OrderBy(n => n))} - not owned here after reconnecting",
+                    $"Did not put back transmit on {string.Join(", ", left)} after reconnecting - "
+                    + (owned.Length == 0 ? "not owned here" : $"{string.Join(", ", owned)} owned here, but the line did not come on"),
                     new
                     {
                         action = "vscs_transmit_not_restored",
-                        lines = _transmitToRestore.OrderBy(n => n).ToArray(),
+                        lines = left,
+                        owned,
+                        on_panel = Audio.VSCSFrequencies.Select(f => f.Name).ToArray(),
+                        valid_atc = Network.ValidATC,
                         own_callsign = Network.Me?.Callsign
                     });
+            }
 
             StopTransmitRestore();
             return;
