@@ -454,12 +454,14 @@ static class Scenarios
 
     // ---- handoff ------------------------------------------------------------------------------
 
-    // Mungo (ML-MUN_CTR) is extended over Yarrowee: an aircraft handed to YWE goes to him. Not
-    // handed off here - that would send a handoff over the fake connection - only shown.
+    // Mungo (ML-MUN_CTR) is extended over Yarrowee. VOZ1234, ours, enters Yarrowee next on its
+    // route. vatSys's own MMI.OpenHandoffMenu is called, as a click on the strip's controller field
+    // calls it, and OzServer's Handoff window should be what opens. Nothing is handed off here -
+    // that would send a handoff over the fake connection.
     static async Task Handoff()
     {
-        foreach (var callsign in new[] { "VOZ1234", "QFA401", "JST771" })
-            Mine(callsign);
+        var voz = Mine("VOZ1234", into: "YWE");
+        Mine("QFA401", into: null);
 
         // Who each kind of sector routes to, for the log.
         foreach (var name in new[] { "YWE", "MUN", "CNK", "HUO", "BLA", "AUG" })
@@ -467,34 +469,72 @@ static class Scenarios
             var route = HandoffRouting.Resolve(Sector(name), _tracker);
             Console.WriteLine($"Handoff into {name}: {route.Kind}, {route.Controller ?? "-"} via {route.Address?.Name ?? "-"} - {route.Reason}");
         }
+        Console.WriteLine($"VOZ1234's next sector: {HandoffRouting.NextSector(voz, _tracker)?.Name ?? "none"}");
+
+        // vatSys's own, for comparison: the same call with nothing swapped.
+        Cursor.Position = new Point(Shots.Host.Left + 300, Shots.Host.Top + 200);
+        Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(voz)));
+        await Task.Delay(900);
+        if (Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.GetType().FullName == "vatsys.HandoffWindow") is { } vatSys)
+        {
+            Shots.SquareCorners(vatSys);
+            Shots.Save(vatSys, "handoff-window-vatsys");
+            vatSys.Close();
+        }
+        await Task.Delay(400);
 
         // No FdrSync of its own: nothing here pushes, and its constructor would start timers.
         var fdrSync = (FdrSync)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FdrSync));
-        var window = new HandoffWindow(_tracker, fdrSync);
-        window.Show(Shots.Host);
-        Shots.SquareCorners(window);
-        await Task.Delay(600);
+        HandoffWindowSwap.Install((fdr, at) => new SectorHandoffWindow(fdr, _tracker, fdrSync, at));
+        try
+        {
+            Cursor.Position = new Point(Shots.Host.Left + 300, Shots.Host.Top + 200);
+            // vatSys shows its window modally; this returns when it closes.
+            Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(voz)));
+            await Task.Delay(1200);
 
-        var view = (HandoffView)Shots.Get(typeof(HandoffWindow), window, "_view")!;
-        view.Aircraft.SelectedItem = view.Aircraft.Items.OfType<HandoffAircraftRow>().First(r => r.Callsign == "VOZ1234");
-        view.Filter.Text = "Y";
+            var theirs = Application.OpenForms.Cast<Form>().Any(f => f.GetType().FullName == "vatsys.HandoffWindow");
+            var ours = Application.OpenForms.OfType<SectorHandoffWindow>().FirstOrDefault();
+            Console.WriteLine($"After MMI.OpenHandoffMenu: vatSys's Handoff window open: {theirs}; OzServer's open: {ours != null}");
+            if (ours != null)
+            {
+                Shots.SquareCorners(ours);
+                ours.Activate();
+                await Task.Delay(300);
+                Shots.Save(ours, "handoff-window");
+                ours.Close();
+            }
+        }
+        finally
+        {
+            HandoffWindowSwap.Uninstall();
+        }
         await Task.Delay(300);
-        view.Sectors.SelectedItem = view.Sectors.Items.OfType<HandoffSectorRow>().First(r => r.Route.Target.Name == "YWE");
-        await Task.Delay(400);
-        Shots.Save(window, "handoff-window");
-        Console.WriteLine($"Handoff status: {view.Status.Text} (Hand Off enabled: {view.HandOffButton.IsEnabled})");
-
-        window.Close();
-        await Task.Delay(200);
-        window.Dispose();
     }
 
-    // A flight plan tracked by this controller, with no radar track.
-    static void Mine(string callsign)
+    // A flight plan tracked by this controller from Benalla, with no radar track, whose route
+    // crosses into the sector named in ten minutes.
+    static FDP2.FDR Mine(string callsign, string? into)
     {
-        var fdr = (FDP2.FDR)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FDP2.FDR));
-        Shots.Set(typeof(FDP2.FDR), fdr, "callsign", callsign);
-        Shots.Set(typeof(FDP2.FDR), fdr, "trackingcontroller", new NetworkATC { Callsign = Me });
+        var type = typeof(FDP2.FDR);
+        var fdr = (FDP2.FDR)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(type);
+        Shots.Set(type, fdr, "callsign", callsign);
+        Shots.Set(type, fdr, "trackingcontroller", new NetworkATC { Callsign = Me });
+        Shots.Set(type, fdr, "controllingsector", Sector("BLA"));
+
+        var route = new FDP2.FDR.ExtractedRoute(fdr);
+        if (into != null)
+        {
+            route.Add(new FDP2.FDR.ExtractedRoute.Segment(route)
+            {
+                Type = FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.ZPOINT,
+                Tag = Sector(into).Volumes.First(),
+                ETONoEvent = DateTime.UtcNow.AddMinutes(10),
+            });
+        }
+        Shots.Set(type, fdr, "extractedroute", route);
+
         ((List<FDP2.FDR>)Shots.Get(typeof(FDP2), null, "fdrs")!).Add(fdr);
+        return fdr;
     }
 }

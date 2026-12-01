@@ -172,4 +172,53 @@ public static class HandoffRouting
             });
         return null;
     }
+
+    // The sector the aircraft enters next on its route, as vatSys's own Handoff window works it out
+    // (vatsys.HandoffWindow.LoadSectors): the first boundary crossing still ahead whose sector is not
+    // the one controlling it now. Also skipped here: a sector this controller holds, which there is
+    // nobody to hand to.
+    //
+    // vatSys then swaps a sector nobody is logged on as for the smallest online group covering it.
+    // That is not done here: HandoffRouting.Resolve finds whoever covers the sector itself.
+    public static SectorsVolumes.Sector? NextSector(FDP2.FDR fdr, OzServerOwnershipTracker tracker)
+    {
+        var controlling = fdr.ControllingSector;
+        var now = DateTime.UtcNow;
+        foreach (var segment in fdr.ParsedRoute.ToList())
+        {
+            if (segment.Type != FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.ZPOINT
+                || segment.Tag is not SectorsVolumes.Volume volume
+                || segment.ETO <= now)
+                continue;
+
+            var sector = SectorsVolumes.FindSector(volume);
+            // Read once and null-checked: vatSys's Sector.Equals throws on a null argument.
+            if (sector == null || (controlling != null && controlling.Equals(sector)) || tracker.IsMine(sector))
+                continue;
+
+            return sector;
+        }
+
+        return null;
+    }
+
+    // vatSys's Handoff window's "Other": controllers online whose callsign is not any handoff
+    // sector's, handed to through a stand-in sector carrying their callsign, as vatSys does.
+    public static List<NetworkATC> OtherControllers() =>
+        (Network.GetOnlineATCs ?? new List<NetworkATC>())
+        .Where(atc => atc.IsRealATC
+                      && !SectorsVolumes.Sectors.Any(s => s.HandoffEligible
+                                                          && string.Equals(s.Callsign, atc.Callsign, StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(atc => atc.Callsign, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    // SectorsVolumes.CreateDummySector, which is internal: the sector vatSys's own "Other" hands to.
+    // Null if vatSys no longer has it.
+    public static SectorsVolumes.Sector? StandInSector(string callsign)
+    {
+        var create = typeof(SectorsVolumes).GetMethod("CreateDummySector",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
+            null, new[] { typeof(string) }, null);
+        return create?.Invoke(null, new object[] { callsign }) as SectorsVolumes.Sector;
+    }
 }

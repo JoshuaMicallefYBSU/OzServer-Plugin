@@ -8,12 +8,14 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ### Added
 
-- **Hand an aircraft to a sector, not a controller.** Tools > OzServer Handoff lists your aircraft
-  and every sector, each with who covers it right now. Pick the aircraft and the sector it is going
-  into - Moree, say, while Armidale is extending over it - and Hand Off gives it to that controller
-  (BN-ARL_CTR), as vatSys's own handoff, without you having to know who has Moree. Who covers a
-  sector comes from OzServer first, then from who is online. The aircraft list follows the track
-  selected on the scope. A first version, to build on.
+- **The Handoff window hands to a sector, not a controller.** It opens wherever vatSys's does - the
+  strip's controller field, the label's Handoff item, the Flight Plan window, the handoff key - and
+  looks the same, with the next sector on the route pressed in for Enter. But each sector now goes
+  to whoever covers it right now: pick Moree while Armidale is extending over it and the aircraft
+  goes to BN-ARL_CTR, where vatSys showed Moree greyed out and would have dropped the aircraft. Who
+  covers a sector comes from OzServer first, then from who is online. A sector nobody can take is
+  greyed, and pressing it says why instead of dropping the aircraft. The line under the buttons
+  says who the sector under the mouse goes to. A first version, to build on.
 
 ### Changed
 

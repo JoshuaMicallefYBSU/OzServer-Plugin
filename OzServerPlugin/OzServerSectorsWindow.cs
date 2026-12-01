@@ -1498,14 +1498,14 @@ public class OzServerSectorsWindow : WpfForm
     }
 
     static List<SectorNode> OrderSectorNodes(IEnumerable<SectorNode> sectorNodes) => sectorNodes
-        .OrderBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag))
-        .ThenBy(node => ((SectorsVolumes.Sector)node.Tag).Name, StringComparer.OrdinalIgnoreCase)
+        .OrderBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag!))
+        .ThenBy(node => ((SectorsVolumes.Sector)node.Tag!).Name, StringComparer.OrdinalIgnoreCase)
         .ThenBy(node => node.Text, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
     static void AddNodesGroupedByCategory(SectorTree view, IEnumerable<SectorNode> orderedSectorNodes)
     {
-        foreach (var group in orderedSectorNodes.GroupBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag)))
+        foreach (var group in orderedSectorNodes.GroupBy(node => GetSectorCategory((SectorsVolumes.Sector)node.Tag!)))
         {
             var categoryNode = AddCategoryNode(view, CategoryName(group.Key));
             foreach (var node in group)

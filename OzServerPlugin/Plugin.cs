@@ -55,8 +55,6 @@ public class Plugin : IPlugin
     readonly ArrivalListSync _arrivalListSync;
     readonly ExternalControl _externalControl;
     SelcalDebugWindow? _selcalDebugWindow;
-    // Hands an aircraft to a sector rather than a controller - see HandoffRouting. Made on first use.
-    HandoffWindow? _handoffWindow;
     // Driven by Network's events: a position is handed back whether or not the Sectors window was
     // ever opened.
     readonly PrimaryPositionWatcher _primaryPositionWatcher;
@@ -234,20 +232,17 @@ public class Plugin : IPlugin
                 Apply();
         };
 
-        // Under Tools, beside vatSys's own working tools: it acts on traffic. One of
-        // _ozServerMenuItems, since who covers a sector comes from OzServer.
-        var handoffItem = new ToolStripMenuItem("OzServer Handoff");
-        handoffItem.Click += (_, _) =>
+        // OzServer's Handoff window, which hands to a sector rather than a controller, opens
+        // wherever vatSys's own would - see HandoffWindowSwap. Installed from vatSys's UI thread,
+        // which the hook has to be on, once its message loop is running.
+        EventHandler? installHandoffSwap = null;
+        installHandoffSwap = (_, _) =>
         {
-            if (_handoffWindow == null || _handoffWindow.IsDisposed)
-                _handoffWindow = new HandoffWindow(_ownershipTracker, _fdrSync);
-            ShowWindow(_handoffWindow);
+            Application.Idle -= installHandoffSwap;
+            Isolate("HandoffSwap", () => HandoffWindowSwap.Install(
+                (fdr, location) => new SectorHandoffWindow(fdr, _ownershipTracker, _fdrSync, location)));
         };
-        MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
-            CustomToolStripMenuItemWindowType.Main,
-            CustomToolStripMenuItemCategory.Tools,
-            handoffItem));
-        _ozServerMenuItems.Add(handoffItem);
+        Application.Idle += installHandoffSwap;
 
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items
@@ -479,6 +474,8 @@ public class Plugin : IPlugin
         // The menu: vatSys's own Sectors entry back, the OzServer ones gone, and this one saying so.
         foreach (var item in _ozServerMenuItems)
             item.Visible = false;
+        // vatSys's own Handoff window again.
+        Isolate("Disable", HandoffWindowSwap.Uninstall);
         if (_builtInSectorsItem != null)
         {
             _builtInSectorsItem.Visible = true;

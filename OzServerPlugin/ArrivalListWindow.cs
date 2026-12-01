@@ -247,7 +247,7 @@ sealed class ArrivalLadder : Canvas
         _sequenced = list.Where(f => f.SeqIndex >= 0).OrderByDescending(f => f.SeqIndex).ToList();
 
         // A strip being dragged that has gone from the list is let go. One still there is followed
-        // to its new object: every answer from OzServer replaces them all, and Rows and Drop tell
+        // to its new object: every answer from OzServer replaces them all, and Rows and DropStrip tell
         // the dragged strip from the rest by reference. Left on the old one, the strip would be
         // counted among the others, and a drag up the sequence would land one place too high.
         if (_pressed != null)
@@ -496,7 +496,7 @@ sealed class ArrivalLadder : Canvas
 
         if (_dragging && pressed != null)
         {
-            Drop(pressed);
+            DropStrip(pressed);
             EndDrag();
             return;
         }
@@ -526,7 +526,7 @@ sealed class ArrivalLadder : Canvas
 
     // Works out the strip's new place, shows it at once, and sends it. OzServer's answer (or the
     // next refresh, if it refuses) settles it.
-    void Drop(OzServerArrivalFlightDto flight)
+    void DropStrip(OzServerArrivalFlightDto flight)
     {
         var rows = Rows(flight);
         var slot = DropSlot(rows);
