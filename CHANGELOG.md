@@ -6,6 +6,8 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-03
+
 ### Changed
 
 - **The plugin's windows are drawn with WPF.** The Sector Configuration window, the Arrival List,
