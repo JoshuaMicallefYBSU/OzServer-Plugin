@@ -106,6 +106,8 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `ArrivalListWindow.cs` | OzServer's Arrival List, in place of vatSys's own |
 | `DeveloperMessageWindow.cs` · `DeveloperReplyWindow.cs` | A message from the OzServer team, and the reply to it |
 | `SelcalDebugWindow.cs` | SELCAL32 checks, playback and transmit |
+| `SectorHandoffWindow.cs` · `HandoffRouting.cs` | vatSys's Handoff window, handing to a sector: it goes to whoever covers that sector now |
+| `HandoffWindowSwap.cs` | Opens `SectorHandoffWindow` wherever vatSys opens its own Handoff window |
 | `NotificationSound.cs` | The incoming-request tone |
 | `Wpf\` | The windows' WPF content: `WpfForm` (the host), `Theme.xaml`, each window's view, `SectorTree` |
 | `ThirdPartyatSysToolbox\` | vatSysToolbox's WPF styles and controls (MIT), compiled in - see its README |
