@@ -232,18 +232,6 @@ public class Plugin : IPlugin
                 Apply();
         };
 
-        // OzServer's Handoff window, which hands to a sector rather than a controller, opens
-        // wherever vatSys's own would - see HandoffWindowSwap. Installed from vatSys's UI thread,
-        // which the hook has to be on, once its message loop is running.
-        EventHandler? installHandoffSwap = null;
-        installHandoffSwap = (_, _) =>
-        {
-            Application.Idle -= installHandoffSwap;
-            Isolate("HandoffSwap", () => HandoffWindowSwap.Install(
-                (fdr, location) => new SectorHandoffWindow(fdr, _ownershipTracker, _fdrSync, location)));
-        };
-        Application.Idle += installHandoffSwap;
-
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items
         // at the bottom of that menu.
@@ -474,8 +462,6 @@ public class Plugin : IPlugin
         // The menu: vatSys's own Sectors entry back, the OzServer ones gone, and this one saying so.
         foreach (var item in _ozServerMenuItems)
             item.Visible = false;
-        // vatSys's own Handoff window again.
-        Isolate("Disable", HandoffWindowSwap.Uninstall);
         if (_builtInSectorsItem != null)
         {
             _builtInSectorsItem.Visible = true;
