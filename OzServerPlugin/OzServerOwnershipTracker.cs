@@ -76,6 +76,14 @@ public class OzServerOwnershipTracker
     // Cadence while a request is in flight - this controller is waiting on a decision or owes one -
     // which is when the delay in seeing the answer is felt.
     static readonly TimeSpan PendingPollInterval = TimeSpan.FromSeconds(1);
+    // Syncs that must fail in a row before the controller is told. One lost poll costs nothing -
+    // the next, a few seconds later, catches up - and does happen: on 4 Dec 2026 two controllers
+    // were shown this error for a single reply lost between the server (which answered in under
+    // 40 ms) and their PC. Three in a row is upwards of 15 s without a sync, a real outage.
+    const int SyncFailuresBeforeReport = 3;
+    // Failed syncs since the last one that worked. Only touched by RefreshFromServerCoreAsync,
+    // which runs one at a time under _refreshGate.
+    int _syncFailuresInRow;
 
     public event EventHandler? OwnedChanged;
     // Raised after every applied sync, whether or not anything changed. ObserverPositionMirror
@@ -1222,10 +1230,15 @@ public class OzServerOwnershipTracker
         }
         catch (Exception ex)
         {
-            // Once per outage rather than once per poll - see ErrorThrottle.
-            ErrorThrottle.Report("sector-refresh", $"Couldn't refresh sector state from OzServer: {ex.Message}", ex);
+            // Not for a single failure (see SyncFailuresBeforeReport), and then once per outage
+            // rather than once per poll - see ErrorThrottle. The API client logs every failure.
+            if (++_syncFailuresInRow >= SyncFailuresBeforeReport)
+                ErrorThrottle.Report("sector-refresh",
+                    $"Couldn't refresh sector state from OzServer ({_syncFailuresInRow} tries in a row): {ex.Message}", ex);
             return;
         }
+
+        _syncFailuresInRow = 0;
 
         // Asked during a session that has since ended - see ResetSession.
         if (session != Volatile.Read(ref _session))

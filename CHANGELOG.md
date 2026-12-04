@@ -6,6 +6,12 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Fixed
+
+- **One lost sync no longer opens the Errors window.** A single poll of OzServer that timed out showed
+  "Couldn't refresh sector state from OzServer" at once, and reported it to the OzServer team, though the next
+  poll a few seconds later caught up. It is now shown only after three syncs in a row have failed.
+
 ## [0.3.8] - 2026-12-03
 
 ### Changed
