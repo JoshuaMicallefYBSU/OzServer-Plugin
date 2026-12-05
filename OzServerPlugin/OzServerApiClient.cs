@@ -319,6 +319,14 @@ public class OzServerFdrUpdateDto
 
     public bool ShouldSerializeOtdLeft() => ClearanceKnown && OtdLeft != null;
     public bool ShouldSerializeOtdRight() => ClearanceKnown && OtdRight != null;
+
+    // The SAR time (FDR.SarTime), as UTC text ("yyyy-MM-ddTHH:mm:ssZ"), or "" for none. Local to
+    // each vatSys client like the deviations - vatSys has no setter that sends it - so OzServer is
+    // the only way another controller sees it, and the same rule applies: stated only by the tag's
+    // owner. Text rather than a time so that none ("") reads apart from a record no client has
+    // stated it on yet (null). See SarTimeText.
+    [JsonProperty("sar_time")] public string? SarTime { get; set; }
+    public bool ShouldSerializeSarTime() => ClearanceKnown && SarTime != null;
     [JsonProperty("assigned_ssr_code")] public int? AssignedSsrCode { get; set; }
     [JsonProperty("atd")] public DateTime? Atd { get; set; }
     [JsonProperty("etd")] public DateTime? Etd { get; set; }

@@ -37,7 +37,21 @@ jobs:
           footer=$'\n\n'"<$RELEASE_URL>"
           header="# $title"$'\n'
           budget=$((2000 - ${#header} - ${#footer} - 20))
-          body="$RELEASE_BODY"
+
+          # The notes come from CHANGELOG.md, which is wrapped at 100 columns. GitHub's page joins a
+          # wrapped line back onto the one before; Discord keeps every line break, and the notes came
+          # out as a narrow column cut off mid-sentence. So a line that carries on the line above -
+          # not blank, not a new list item, heading, quote, table or code fence, and not under a
+          # heading or inside a code block - is joined to it with a space, its indent dropped.
+          body=$(printf '%s' "$RELEASE_BODY" | tr -d '\r' | perl -e '
+            my @o; my $f = 0;
+            for (split /\n/, do { local $/; <STDIN> }, -1) {
+              if (/^\s*```/) { $f = !$f; push @o, $_; next }
+              if (!$f && @o && $o[-1] =~ /\S/ && $o[-1] !~ /^\s*(```|#)/ && /^\s*\S/ && !/^\s*([-*+#>|]|\d+[.)]\s)/) {
+                s/^\s+//; $o[-1] =~ s/\s+$//; $o[-1] .= " $_";
+              } else { push @o, $_ }
+            }
+            print join("\n", @o);')
           if [ ${#body} -gt $budget ]; then
             body="${body:0:$budget}"
             # Drop the partial last line, unless there is no line break to fall back to.

@@ -82,6 +82,15 @@ public static class LabelStateRestore
             applied.Add($"deviation right {otdRight}");
         }
 
+        // The SAR time, under the same rule again: a sector change takes the previous controller's
+        // as it stands, none included; a reconnect or pickup fills it in only where there is none.
+        if (SarTimeText.TryParse(stored.SarTime, out var sarTime) && fdr.SarTime != sarTime
+            && (replaceCfl || fdr.SarTime == SarTimeText.None))
+        {
+            fdr.SarTime = sarTime;
+            applied.Add(sarTime == SarTimeText.None ? "SAR time cleared" : $"SAR time {sarTime:HHmm}");
+        }
+
         if (includeCPrompt && stored.CPrompt is { } cPrompt)
         {
             if (MMI.FindTrack(fdr) is { } track)
@@ -136,8 +145,35 @@ public static class LabelStateRestore
     public static void ForgetAllPending() => PendingCPrompt.Clear();
 }
 
+// FDR.SarTime as OzServer carries it (OzServerFdrUpdateDto.SarTime): UTC text to the second, or ""
+// for none, which vatSys holds as DateTime.MaxValue (as it does an unset ATD or ETD).
+public static class SarTimeText
+{
+    public static readonly DateTime None = DateTime.MaxValue;
+
+    const string Format = "yyyy-MM-ddTHH:mm:ssZ";
+
+    public static string From(DateTime sarTime) =>
+        sarTime == None ? "" : sarTime.ToString(Format, System.Globalization.CultureInfo.InvariantCulture);
+
+    // False for null or anything unreadable: nothing is stated.
+    public static bool TryParse(string? text, out DateTime sarTime)
+    {
+        sarTime = None;
+        if (text == null)
+            return false;
+        if (text.Length == 0)
+            return true;
+
+        // vatSys keeps its times in UTC.
+        return DateTime.TryParseExact(text, Format, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+            out sarTime);
+    }
+}
+
 // Shows every controller the label the tracking controller has put on a tag: the cleared level,
-// the scratchpad, global ops and off-track deviations. Not the "C", which stays the tracking
+// the scratchpad, global ops, off-track deviations and the SAR time. Not the "C", which stays the tracking
 // controller's own (see ApplyOne).
 //
 // vatSys shares the first three only live, from whoever is tracking the tag to whoever is connected
@@ -171,6 +207,7 @@ public sealed class LabelStateMirror
         public string? GlobalOpData;
         public int? OtdLeft;
         public int? OtdRight;
+        public string? SarTime;
     }
 
     readonly OzServerApiClient _api = new();
@@ -359,6 +396,18 @@ public sealed class LabelStateMirror
                 changed = true;
             }
             last.OtdRight = otdRight;
+        }
+
+        // The SAR time, "" for none. Written on first sight only if OzServer has one, as above.
+        if (record.SarTime != null && record.SarTime != last.SarTime
+            && SarTimeText.TryParse(record.SarTime, out var sarTime))
+        {
+            if ((last.SarTime != null || sarTime != SarTimeText.None) && fdr.SarTime != sarTime)
+            {
+                fdr.SarTime = sarTime;
+                changed = true;
+            }
+            last.SarTime = record.SarTime;
         }
 
         // The C is deliberately not shown here: it is the tracking controller's own working mark,

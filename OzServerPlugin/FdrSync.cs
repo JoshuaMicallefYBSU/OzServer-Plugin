@@ -36,6 +36,7 @@ public class FdrSync
                     && p.Name != nameof(OzServerFdrUpdateDto.CPrompt)
                     && p.Name != nameof(OzServerFdrUpdateDto.OtdLeft)
                     && p.Name != nameof(OzServerFdrUpdateDto.OtdRight)
+                    && p.Name != nameof(OzServerFdrUpdateDto.SarTime)
                     && p.Name != nameof(OzServerFdrUpdateDto.ClearanceKnown))
         .ToArray();
 
@@ -1334,7 +1335,8 @@ public class FdrSync
                         cfl_upper = stored.CflUpper,
                         label_op_data = stored.LabelOpData,
                         global_op_data = stored.GlobalOpData,
-                        c_prompt = stored.CPrompt
+                        c_prompt = stored.CPrompt,
+                        sar_time = stored.SarTime
                     });
                 }
             }
@@ -1399,7 +1401,8 @@ public class FdrSync
                 // cleared level: FDP2.SetCFL sets the two properties and sends them, with no FDR
                 // update. Left to the sweep, a new level would reach the record up to a minute late
                 // - and a sector transfer, a resume and LabelStateMirror all read it from there.
-                var key = $"{fdr.LabelOpData}\u001f{fdr.GlobalOpData}\u001f{track?.CPrompt}\u001f{fdr.OTDLeft}\u001f{fdr.OTDRight}\u001f{fdr.CFLLower}\u001f{fdr.CFLUpper}";
+                // The SAR time is set the same way, with no update either.
+                var key = $"{fdr.LabelOpData}\u001f{fdr.GlobalOpData}\u001f{track?.CPrompt}\u001f{fdr.OTDLeft}\u001f{fdr.OTDRight}\u001f{fdr.CFLLower}\u001f{fdr.CFLUpper}\u001f{fdr.SarTime.Ticks}";
 
                 lock (_lock)
                 {
@@ -1789,6 +1792,8 @@ public class FdrSync
             // Off-track deviations, 0 for none - see OzServerFdrUpdateDto.OtdLeft.
             OtdLeft = fdr.OTDLeft,
             OtdRight = fdr.OTDRight,
+            // "" for none - see OzServerFdrUpdateDto.SarTime.
+            SarTime = SarTimeText.From(fdr.SarTime),
             Remarks = NullIfEmpty(fdr.Remarks),
         };
 
@@ -1877,6 +1882,8 @@ public class FdrSync
         dto.CPrompt = null;
         dto.OtdLeft = null;
         dto.OtdRight = null;
+        // Local to the tracking controller's client, as the deviations are: this copy knows nothing.
+        dto.SarTime = null;
     }
 
     void FillRoute(OzServerFdrUpdateDto dto, FDP2.FDR fdr, bool force)
@@ -2168,6 +2175,7 @@ public class FdrSync
                 target.CPrompt = source.CPrompt;
             target.OtdLeft = source.OtdLeft;
             target.OtdRight = source.OtdRight;
+            target.SarTime = source.SarTime;
         }
 
         foreach (var prop in MergeProperties)
