@@ -146,6 +146,13 @@ public sealed class SectorTree : ListBox
 
     internal void OnExpandedChanged(SectorNode node)
     {
+        // A selected row hidden by the collapse hands the selection to the row collapsed, as
+        // TreeView does - or, where that row cannot be selected, the selection is cleared. Left on
+        // the hidden row, the arrow button acted on a sector the controller could no longer see,
+        // and Up and Down had no row to step from.
+        if (!node.IsExpanded && _selected != null && IsUnder(_selected, node))
+            SelectedNode = CanSelect == null || CanSelect(node) ? node : null;
+
         if (_updateDepth > 0)
             return;
 
@@ -200,6 +207,17 @@ public sealed class SectorTree : ListBox
             into.Add(child);
             AppendVisibleChildren(child, into);
         }
+    }
+
+    // Whether `node` is somewhere below `ancestor`.
+    internal static bool IsUnder(SectorNode node, SectorNode ancestor)
+    {
+        for (var parent = node.Parent; parent != null; parent = parent.Parent)
+        {
+            if (ReferenceEquals(parent, ancestor))
+                return true;
+        }
+        return false;
     }
 
     bool Contains(SectorNode node)
@@ -469,6 +487,12 @@ public sealed class SectorNodeCollection : IEnumerable<SectorNode>
 
     void Adopt(SectorNode node)
     {
+        // Never under itself. TreeNodeCollection refused this with an exception the caller could
+        // catch; here it would make a loop, and Level, the row list and Tree would then recurse
+        // until vatSys died of a stack overflow, which nothing can catch.
+        if (_owner != null && (ReferenceEquals(node, _owner) || SectorTree.IsUnder(_owner, node)))
+            throw new InvalidOperationException($"Can't put the row '{node.Text}' inside itself.");
+
         // A node is in one place at a time, as a TreeNode is.
         if (node.Parent != null || node.OwnTree != null)
             node.Remove();
