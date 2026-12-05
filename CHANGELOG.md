@@ -4,6 +4,18 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.2] - 2026-12-05
+
+### Fixed
+
+- **Collapsing a heading in the Sector Configuration window no longer leaves a hidden row
+  selected.** The selection moves to the heading you collapsed, as it did before 0.3.8 (or clears,
+  where the heading cannot be selected). The arrow button no longer moves a sector you cannot see,
+  and the Up and Down keys work straight away.
+- **A sector list that would contain itself is refused instead of closing vatSys.** Since 0.3.8 the
+  lists would have looped on such a row until vatSys closed without a message; the row is now
+  refused, and reported in the Errors window, as it was before 0.3.8.
+
 ## [0.3.8.1] - 2026-12-05
 
 ### Added
