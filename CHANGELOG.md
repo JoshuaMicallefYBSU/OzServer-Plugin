@@ -4,6 +4,15 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.3] - 2026-12-06
+
+### Added
+
+- **The SAR time is shared between controllers.** vatSys keeps a flight's SAR time on the scope it
+  was set on only. It now goes with the tag like the rest of the label: every controller sees the
+  SAR time the tracking controller has set, and it stays with the flight through a handoff, a
+  sector change and a reconnect. Clearing it clears it for everyone.
+
 ## [0.3.8.2] - 2026-12-05
 
 ### Fixed
