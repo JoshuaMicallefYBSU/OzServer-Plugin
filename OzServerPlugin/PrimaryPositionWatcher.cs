@@ -186,8 +186,7 @@ public class PrimaryPositionWatcher
 
         var freed = _tracker.Owned
             .SelectMany(PrimaryPosition.CoveredBy)
-            .Where(covered => departed.Any(callsign =>
-                string.Equals(callsign, covered.Callsign, StringComparison.OrdinalIgnoreCase)))
+            .Where(covered => departed.Any(callsign => PositionCallsign.Same(callsign, covered.Callsign)))
             .Select(covered => covered.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

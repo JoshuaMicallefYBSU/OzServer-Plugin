@@ -25,7 +25,7 @@ static class RadioRule
             || PrimaryPosition.IsFlowCallsign(callsign) || PrimaryPosition.IsFlowCallsign(sector.Callsign))
             return true;
 
-        var own = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == callsign);
+        var own = PositionCallsign.SectorOf(callsign);
         if (own == null || own.Equals(sector))
             return true;
 

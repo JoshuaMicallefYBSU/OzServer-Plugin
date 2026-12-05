@@ -639,7 +639,7 @@ public class OzServerOwnershipTracker
         var now = DateTime.UtcNow;
         var unowned = target
             .Where(s => !_owned.Any(o => o.Equals(s))
-                        && !string.Equals(s.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(s.Callsign, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase)
                         && (target.Any(other => CoversAndOwned(other, s)) || !RadioRule.Allows(s, _owned))
                         && !NeedsClaim(s, target)
                         && !IsReliefCovered(s)
@@ -1124,7 +1124,9 @@ public class OzServerOwnershipTracker
             // An extension held before connecting gets its VSCS line back on Transmit: vatSys loads
             // only the logon station's group. Whether the resume gave it back or it was never
             // released (a drop, or a vatSys restart) - and it waits for the session to be validated.
-            RunOnUiThread(() => VscsLines.TransmitOn(carriedOverSectors, "held before reconnecting"));
+            // Queued behind the sync's own MMI work above (see ApplySync), so the lines come on for
+            // sectors already back in MMI.
+            DeferOnUiThread(() => VscsLines.TransmitOn(carriedOverSectors, "held before reconnecting"));
 
             ActionLog.Log("Resume",
                 $"backend returned {response.Resumed.Count} sector(s), {response.Flights.Count} tag(s)"
@@ -1142,11 +1144,15 @@ public class OzServerOwnershipTracker
                     _resumedUntil = DateTime.UtcNow + ResumedGraceWindow;
                 }
 
-                RunOnUiThread(() => RestoreResumedToMmi(resumed));
+                DeferOnUiThread(() => RestoreResumedToMmi(resumed));
             }
 
+            // Queued too, behind RestoreResumedToMmi, to keep that order.
             if (response.Flights.Count > 0)
-                TagsResumed?.Invoke(this, response.Flights);
+            {
+                var flights = response.Flights;
+                DeferOnUiThread(() => TagsResumed?.Invoke(this, flights));
+            }
 
             if (response.Resumed.Count > 0)
             {
@@ -1281,11 +1287,19 @@ public class OzServerOwnershipTracker
             .ToList();
         _owned = current;
 
-        // Pass the snapshots, not the fields. RunOnUiThread posts with BeginInvoke, so the reconcile
-        // runs after this method has returned and released the refresh gate; reading _owned then
-        // could pick up a later refresh's value and diff it against this run's `previous`.
+        // Pass the snapshots, not the fields. The reconcile is queued, so it runs after this method
+        // has returned and released the refresh gate; reading _owned then could pick up a later
+        // refresh's value and diff it against this run's `previous`.
+        //
+        // Queued even when this runs on the UI thread, as it does at the end of an Apply (the
+        // click's await resumes there). Run inline, the MMI write, the VSCS line load and the
+        // Transmit press below it - each raising vatSys's events synchronously, which this plugin
+        // and VatpacPlugin answer - all nested inside the click handler. On 4 Dec 2026 a controller
+        // dropped WON's line, staged WON again and pressed Apply, and vatSys died of a stack
+        // overflow right after the commit returned; the same gain by the poll a minute earlier,
+        // queued, had gone through.
         if (_hasBaseline)
-            RunOnUiThread(() => ReconcileMmiWithOwned(previous, current, previousControlled));
+            DeferOnUiThread(() => ReconcileMmiWithOwned(previous, current, previousControlled));
         else
             _hasBaseline = true;
 
@@ -1293,7 +1307,7 @@ public class OzServerOwnershipTracker
         // - and TagResumeRecovery, which resolves tags against MMI.SectorsControlled - without
         // waiting for the tick. That includes the baseline sync, which is when a resume lands: it
         // is not pushed into MMI as a change, but an owned sector missing from the scope is drift.
-        RunOnUiThread(RestoreOwnedToMmi);
+        DeferOnUiThread(RestoreOwnedToMmi);
 
         OwnedChanged?.Invoke(this, EventArgs.Empty);
 
@@ -1399,7 +1413,7 @@ public class OzServerOwnershipTracker
         // position means.
         foreach (var sector in gained)
         {
-            if (!string.Equals(sector.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(sector.Callsign, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var freq = Audio.VSCSFrequencies.FirstOrDefault(f => string.Equals(f.Name, sector.Callsign, StringComparison.OrdinalIgnoreCase));
@@ -1869,7 +1883,7 @@ public class OzServerOwnershipTracker
     // the one just released.
     async Task ReclaimOwnPositionAfterReleaseAsync(SectorsVolumes.Sector released)
     {
-        var ownSector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == Network.Me?.Callsign);
+        var ownSector = PositionCallsign.SectorOf(Network.Me?.Callsign);
         if (ownSector == null || ownSector.Equals(released))
             return;
 
@@ -2395,7 +2409,7 @@ public class OzServerOwnershipTracker
                 .Select(s => s!)
                 .ToList();
             // The logon sector if it is among them, otherwise the one covering the rest.
-            var primary = sectors.FirstOrDefault(s => string.Equals(s.Callsign, Network.Me?.Callsign, StringComparison.OrdinalIgnoreCase))
+            var primary = sectors.FirstOrDefault(s => string.Equals(s.Callsign, PositionCallsign.Own, StringComparison.OrdinalIgnoreCase))
                           ?? sectors.FirstOrDefault(s => sectors.All(other => other.Equals(s) || PrimaryPosition.CoveredBy(s).Any(c => c.Equals(other))))
                           ?? sectors.FirstOrDefault();
             var primaryName = primary?.Name ?? names.First();
@@ -2660,6 +2674,16 @@ public class OzServerOwnershipTracker
     static void RunOnUiThread(Action action)
     {
         if (Application.OpenForms["MainForm"] is Control mainForm && mainForm.InvokeRequired)
+            mainForm.BeginInvoke(UiThread.Guard(action));
+        else
+            UiThread.Guard(action)();
+    }
+
+    // Always queued, even from the UI thread: runs from the message loop once whatever is on the
+    // stack now has returned. Inline only when there is no MainForm to queue through.
+    static void DeferOnUiThread(Action action)
+    {
+        if (Application.OpenForms["MainForm"] is Control { IsHandleCreated: true } mainForm)
             mainForm.BeginInvoke(UiThread.Guard(action));
         else
             UiThread.Guard(action)();

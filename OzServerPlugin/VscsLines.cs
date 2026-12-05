@@ -170,7 +170,7 @@ static class VscsLines
                 .Select(s => s.Callsign)
                 .Where(station => !string.IsNullOrEmpty(station)
                                   && !string.Equals(station, primary.Callsign, StringComparison.OrdinalIgnoreCase)
-                                  && !string.Equals(station, Network.Callsign, StringComparison.OrdinalIgnoreCase)
+                                  && !string.Equals(station, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase)
                                   && !waiting.Contains(station, StringComparer.OrdinalIgnoreCase))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -237,7 +237,7 @@ static class VscsLines
 
         // The logon station's line is vatSys's own, and the tracker puts it on Transmit itself
         // when the position is gained.
-        if (string.Equals(station, Network.Callsign, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(station, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase))
             return;
 
         if (IsHf(sector))
@@ -311,7 +311,7 @@ static class VscsLines
 
         var idle = Audio.VSCSFrequencies
             .Where(f => !f.Transmit && !f.Receive)
-            .Where(f => !string.Equals(f.Name, Network.Callsign, StringComparison.OrdinalIgnoreCase))
+            .Where(f => !string.Equals(f.Name, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase))
             .Where(f => !waiting.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
             .Where(f => !IsHeldHere(f.Name))
             .ToList();

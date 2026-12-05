@@ -250,7 +250,7 @@ public class SectorTagHandoff
     // is this one therefore cannot be dropped by a sector leaving the list.
     static SectorsVolumes.Sector? OwnAnchor()
     {
-        var callsign = Network.Me?.Callsign;
+        var callsign = PositionCallsign.Own;
         return string.IsNullOrEmpty(callsign)
             ? null
             : MMI.SectorsControlled.ToList().FirstOrDefault(s => string.Equals(s.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
@@ -555,8 +555,7 @@ public class SectorTagHandoff
 
         // The sector to hand to is the new owner's own, not the one that changed hands: vatSys
         // addresses a handoff to a sector, and it has to be one that controller is working.
-        var toSector = SectorsVolumes.Sectors.FirstOrDefault(s =>
-            string.Equals(s.Callsign, toCallsign, StringComparison.OrdinalIgnoreCase));
+        var toSector = PositionCallsign.SectorOf(toCallsign);
 
         if (toSector == null)
         {
@@ -750,7 +749,7 @@ public class SectorTagHandoff
             // on. Sent regardless, the tag would go to a controller who no longer holds the airspace.
             // It stays tracked here instead, on the sector GiveAway left it on.
             var owner = _tracker.OwnerOf(entry.Value.Sector)?.Callsign;
-            if (!string.Equals(owner, toSector.Callsign, StringComparison.OrdinalIgnoreCase))
+            if (!PositionCallsign.Same(owner, toSector.Callsign))
             {
                 lock (_lock)
                     _deferred.Remove(callsign);

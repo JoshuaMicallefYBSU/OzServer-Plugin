@@ -97,7 +97,9 @@ public static class PrimaryPosition
         if (string.IsNullOrEmpty(callsign))
             return new List<SectorsVolumes.Sector>();
 
-        var own = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == callsign);
+        // ML__APP and an instructor's ML_I_APP are ML_APP's - see PositionCallsign.
+        var position = PositionCallsign.Resolve(callsign);
+        var own = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == position);
         if (own == null)
             return new List<SectorsVolumes.Sector>();
 
@@ -114,15 +116,15 @@ public static class PrimaryPosition
         // out somebody else's position without it gave them the member this controller is logged
         // on as: from ML_APP's own client Benalla's position still held MAE, so a reconnecting
         // ML_APP left every tag in MAE alone as "Benalla's" (TagResumeRecovery).
-        var me = OwnControllerCallsign(callsign);
+        var me = PositionCallsign.Resolve(OwnControllerCallsign(callsign));
 
         return group
             // Someone else logged on directly as a member keeps it. A member sharing the callsign
             // being computed is always kept: members often carry their primary's callsign, and the
             // controller logging on is online under it themselves, so an unqualified "is anyone
             // online as this" check would strip them of their own group.
-            .Where(member => string.Equals(member.Callsign, callsign, StringComparison.OrdinalIgnoreCase)
-                             || !(online.Any(atc => string.Equals(atc.Callsign, member.Callsign,
+            .Where(member => string.Equals(member.Callsign, position, StringComparison.OrdinalIgnoreCase)
+                             || !(online.Any(atc => string.Equals(PositionCallsign.Resolve(atc.Callsign), member.Callsign,
                                                                   StringComparison.OrdinalIgnoreCase))
                                   || string.Equals(member.Callsign, me, StringComparison.OrdinalIgnoreCase)))
             .ToList();

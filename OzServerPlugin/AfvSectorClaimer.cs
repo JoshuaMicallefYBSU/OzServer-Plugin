@@ -384,7 +384,7 @@ public class AfvSectorClaimer
             if (frequency == null)
             {
                 var awaited = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == name);
-                if (awaited != null && VscsLines.IsHf(awaited) && name != Network.Callsign)
+                if (awaited != null && VscsLines.IsHf(awaited) && !PositionCallsign.IsOwn(name))
                     _transmitToRestore.Remove(name); // never added - see VscsLines.IsHf
                 else if (awaited != null && _tracker.IsMine(awaited))
                     VscsLines.TransmitOn(awaited, "transmitting before the reconnect");
@@ -530,7 +530,7 @@ public class AfvSectorClaimer
         if (string.IsNullOrEmpty(myCallsign))
             return;
 
-        var primarySector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == myCallsign);
+        var primarySector = PositionCallsign.SectorOf(myCallsign);
         if (primarySector == null)
             return;
 
@@ -924,7 +924,7 @@ public class AfvSectorClaimer
         if (OzServerMode.Disabled)
             return;
 
-        var own = Network.Me?.Callsign;
+        var own = PositionCallsign.Own;
         var current = MMI.SectorsControlled.ToList();
         var remove = PrimaryPosition.CoveredBy(sector)
             .Where(s => s.Callsign != own && !_tracker.IsMine(s))

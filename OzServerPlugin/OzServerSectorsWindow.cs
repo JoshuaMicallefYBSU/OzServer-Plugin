@@ -1485,7 +1485,7 @@ public class OzServerSectorsWindow : WpfForm
         // list and primary inheritance agree on who is online. It filters on IsRealATC, which -
         // unlike NetworkATC.ValidATC - excludes an observer sitting on a sector's callsign.
         foreach (var atc in PrimaryPosition.OnlineRealAtcs())
-            _onlineByCallsign[atc.Callsign] = atc;
+            _onlineByCallsign[PositionCallsign.Resolve(atc.Callsign) ?? atc.Callsign] = atc;
     }
 
     static string FormatSectorText(SectorsVolumes.Sector sector, NetworkATC? controller = null)
