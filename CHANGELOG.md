@@ -4,10 +4,21 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
-## [Unreleased]
+## [0.3.8.1] - 2026-12-05
+
+### Added
+
+- **Relief and instructor callsigns are recognised.** Logging on as ML__APP is logging on to ML_APP:
+  you are given its sectors, its frequency is yours, and other controllers' clients treat you as
+  ML_APP. An instructor's ML_I_APP works the same way, for an I1 or I3 rating only.
 
 ### Fixed
 
+- **vatSys could crash when Apply gave you a sector.** Taking a sector's frequency off the VSCS
+  panel, then picking the sector up again in the Sector Configuration window and pressing Apply,
+  could close vatSys without a message (Wonthaggi, under Huon). What Apply sets up after it
+  succeeds - the sector on the scope, its frequency on the panel and on Transmit - now runs once
+  the click has finished, as it already did for a sector handed over by another controller.
 - **One lost sync no longer opens the Errors window.** A single poll of OzServer that timed out showed
   "Couldn't refresh sector state from OzServer" at once, and reported it to the OzServer team, though the next
   poll a few seconds later caught up. It is now shown only after three syncs in a row have failed.
