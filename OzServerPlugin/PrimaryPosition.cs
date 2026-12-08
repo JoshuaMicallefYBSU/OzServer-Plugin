@@ -263,6 +263,17 @@ public static class PrimaryPosition
         return staffed.ToList();
     }
 
+    // Another of `held` whose group takes in `sector` - the primary it is worked under - or null.
+    // The topmost, when several are: ASP over BKE, not a middle level between them.
+    public static SectorsVolumes.Sector? HeldCover(SectorsVolumes.Sector sector, IEnumerable<SectorsVolumes.Sector> held)
+    {
+        var covers = held
+            .Where(h => h != null && !h.IsDummy && !h.Equals(sector) && CoveredBy(h).Any(c => c.Equals(sector)))
+            .ToList();
+        return covers.FirstOrDefault(c => !covers.Any(other => !other.Equals(c) && CoveredBy(other).Any(x => x.Equals(c))))
+               ?? covers.FirstOrDefault();
+    }
+
     // Everything a claim for this sector expands to on the backend: the sector plus its
     // responsible sectors, recursively. Mirrors the backend's covered().
     public static List<SectorsVolumes.Sector> CoveredBy(SectorsVolumes.Sector sector)

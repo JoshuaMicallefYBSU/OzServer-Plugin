@@ -662,6 +662,9 @@ public class AfvSectorClaimer
                 return;
             }
 
+            if (KeptUnderHeldPrimary(currentlyControlled, myCallsign!))
+                return;
+
             currentSectors.Remove(currentlyControlled);
 
             // The whole covered group, not just the direct sub-sectors: the release below gives back
@@ -965,6 +968,9 @@ public class AfvSectorClaimer
         if (!_tracker.IsMine(frequencySector))
             return;
 
+        if (KeptUnderHeldPrimary(frequencySector, Network.Me?.Callsign))
+            return;
+
         ActionLog.Log("Primary",
             $"VSCS line for {frequencySector.Name} went idle - not in controlled sectors, but still ours on OzServer",
             new
@@ -975,6 +981,28 @@ public class AfvSectorClaimer
             });
 
         _ = ReleaseThenRetakeIfTransmittingAsync(frequency, frequencySector);
+    }
+
+    // A sub-sector going quiet under a primary this controller still holds is not left: its
+    // airspace is worked on the primary's line, which is still theirs. ML-MUN_CTR, holding ASP,
+    // added BKE's line, went to Transmit on it, then switched it off again (8 Dec 2026) - and BKE
+    // was released, a hole in the middle of their airspace. Dropping it is done in the Sectors
+    // window, or by going quiet on the primary's line, which gives up the whole group.
+    bool KeptUnderHeldPrimary(SectorsVolumes.Sector sector, string? myCallsign)
+    {
+        if (PrimaryPosition.HeldCover(sector, _tracker.Owned) is not { } cover)
+            return false;
+
+        ActionLog.Log("Primary",
+            $"VSCS line for {sector.Name} went quiet - kept, it is worked on {cover.Name}'s line",
+            new
+            {
+                action = "vscs_quiet_line_kept_under_held_primary",
+                sector = sector.Name,
+                primary = cover.Name,
+                own_callsign = myCallsign
+            });
+        return true;
     }
 
     static void LogWithheldTopDownCover(

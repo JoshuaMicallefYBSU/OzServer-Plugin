@@ -93,13 +93,38 @@ static class VscsLines
 
     // The group primaries among `sectors` - those not covered by another of them - each go on
     // Transmit. TRT, ASH, KIY, DAW and DAE are one position: only TRT's line is wanted.
+    //
+    // A sector under a primary this controller already holds is worked on that primary's line, as
+    // MAE is under BLA: it gets no line of its own. ML-MUN_CTR, holding ASP, lost BKE (8 Dec 2026)
+    // and claimed it back alone in the Sectors window - BKE was the only sector gained, so it
+    // counted as a primary and its line was added and put on Transmit, five times over.
     public static void TransmitOn(IEnumerable<SectorsVolumes.Sector> sectors, string reason)
     {
         var list = sectors.Where(s => s != null && !s.IsDummy).ToList();
-        var primaries = list
-            .Where(s => !list.Any(other => other.Name != s.Name
-                && PrimaryPosition.CoveredBy(other).Any(c => c.Name == s.Name)))
-            .ToList();
+        var held = _tracker?.Owned.ToList() ?? new List<SectorsVolumes.Sector>();
+        var underHeld = new List<SectorsVolumes.Sector>();
+        var primaries = new List<SectorsVolumes.Sector>();
+        foreach (var s in list)
+        {
+            if (list.Any(other => other.Name != s.Name && PrimaryPosition.CoveredBy(other).Any(c => c.Name == s.Name)))
+                continue;
+
+            if (PrimaryPosition.HeldCover(s, held) is { } cover)
+            {
+                ActionLog.Log("Primary", $"No VSCS line for {s.Name} - worked on {cover.Name}'s line ({reason})", new
+                {
+                    action = "vscs_line_skipped_under_held_primary",
+                    sector = s.Name,
+                    primary = cover.Name,
+                    reason
+                });
+                if (!underHeld.Any(u => u.Equals(cover)))
+                    underHeld.Add(cover);
+                continue;
+            }
+
+            primaries.Add(s);
+        }
 
         foreach (var sector in primaries)
         {
@@ -119,7 +144,9 @@ static class VscsLines
             TransmitOn(sector, reason);
         }
 
-        RemoveSubSectorLines(primaries, reason);
+        // The held primaries too: an idle line of the sub-sector just gained under one is cleared
+        // the same way.
+        RemoveSubSectorLines(primaries.Concat(underHeld.Where(u => !primaries.Any(p => p.Equals(u)))), reason);
     }
 
     // Automatic transmit stays within this position's own tier: an enroute controller is put on

@@ -4,6 +4,17 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Fixed
+
+- **Switching off a sub-sector's frequency no longer gives the sub-sector away** while you hold the
+  sector above it. Its airspace is worked on that sector's frequency, so it stays yours. To give it
+  away, drop it in the Sector Configuration window.
+- **Taking back a sub-sector under a sector you hold no longer adds its frequency.** It is added
+  like MAE under BLA: the airspace comes back with no new VSCS line, and an idle line of its own is
+  cleared from the panel.
+
 ## [0.3.8.3] - 2026-12-06
 
 ### Added
