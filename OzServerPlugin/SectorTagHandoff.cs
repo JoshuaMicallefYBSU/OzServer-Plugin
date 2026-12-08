@@ -500,7 +500,7 @@ public class SectorTagHandoff
                 continue;
 
             var controlledFromIt = fdr.ControllingSector != null && fdr.ControllingSector.Equals(transfer.Sector);
-            if (!controlledFromIt && SectorLocator.Resolve(fdr, new[] { transfer.Sector }) == null)
+            if (!controlledFromIt && !SectorLocator.GoesWith(fdr, transfer.Sector))
                 continue;
 
             if (anchor != null && !anchor.Equals(transfer.Sector))
@@ -571,8 +571,9 @@ public class SectorTagHandoff
             if (string.IsNullOrEmpty(fdr.Callsign) || !fdr.IsTrackedByMe)
                 continue;
 
-            // Inside the sector that changed hands, by live radar position.
-            if (SectorLocator.Resolve(fdr, new[] { transfer.Sector }) == null)
+            // Inside the sector that changed hands: by live radar position, or for a flight plan
+            // with no radar return, as SectorLocator.GoesWith judges it.
+            if (!SectorLocator.GoesWith(fdr, transfer.Sector))
                 continue;
 
             // Handed over already - by another of the sectors lost in this change, or by an earlier
@@ -822,7 +823,7 @@ public class SectorTagHandoff
             _incoming.RemoveAll(pending => pending.Until < DateTime.UtcNow);
 
             var geometryMatches = _incoming
-                .Where(pending => SectorLocator.Resolve(fdr, new[] { pending.Sector }) != null)
+                .Where(pending => SectorLocator.GoesWith(fdr, pending.Sector))
                 .ToList();
 
             // Deliberately requires a positive identity match: the sender has to be the controller

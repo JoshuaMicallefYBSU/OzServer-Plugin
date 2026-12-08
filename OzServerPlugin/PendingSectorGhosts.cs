@@ -232,7 +232,8 @@ public class PendingSectorGhosts
         if (fdr.State == FDP2.FDR.FDRStates.STATE_HANDOVER || fdr.State == FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST)
             return false;
 
-        var inside = SectorLocator.Resolve(fdr, pending);
+        // GoesWith, as SectorTagHandoff decides: a flight plan with no radar return is shown too.
+        var inside = pending.FirstOrDefault(sector => SectorLocator.GoesWith(fdr, sector));
         if (inside == null)
             return false;
 

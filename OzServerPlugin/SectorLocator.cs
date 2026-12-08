@@ -85,6 +85,38 @@ public static class SectorLocator
         return mostSpecific.FirstOrDefault() ?? matches[0];
     }
 
+    // Whether an aircraft goes with `sector` when the sector changes hands: what SectorTagHandoff
+    // hands over and accepts, and what PendingSectorGhosts shows coming.
+    //
+    // With a radar return, Resolve decides, as before. Without one - an FDR that has never been
+    // coupled, as most are over the Tasman - Resolve places it nowhere, so it was never handed over:
+    // BN-TSN_FSS and BN-COL_FSS passed TSN between them in the Tasman Takeover (6 Dec 2026) and the
+    // uncoupled flight plans stayed with whoever had held it. Such an FDR goes with the sector when
+    // it is controlled from the sector (or one the sector covers), or when the flight plan's
+    // predicted position is inside the sector laterally. A guess, which Resolve never makes; here
+    // the alternative is a tag nobody takes over.
+    public static bool GoesWith(FDP2.FDR fdr, SectorsVolumes.Sector sector)
+    {
+        if (LiveTrack(fdr) is { LatLong: not null })
+            return Resolve(fdr, new[] { sector }) != null;
+
+        var controlling = fdr.ControllingSector;
+        if (controlling != null && PrimaryPosition.CoveredBy(sector).Any(s => s.Equals(controlling)))
+            return true;
+
+        Coordinate? predicted;
+        try
+        {
+            predicted = fdr.GetLocation();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+
+        return predicted != null && sector.IsInSector(predicted, -1);
+    }
+
     // Where the aircraft is according to this client's own radar picture - null when this client
     // does not receive it (outside its visibility range, or not connected).
     public static Coordinate? LivePosition(FDP2.FDR fdr) => LiveTrack(fdr)?.LatLong;

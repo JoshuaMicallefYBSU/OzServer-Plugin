@@ -14,6 +14,11 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 - **Taking back a sub-sector under a sector you hold no longer adds its frequency.** It is added
   like MAE under BLA: the airspace comes back with no new VSCS line, and an idle line of its own is
   cleared from the panel.
+- **Flight plans with no radar return now move with their sector.** When a sector changes hands,
+  the tags you hold in it are handed over whether or not they are coupled to a radar return. An
+  uncoupled flight goes with the sector it is controlled from, or with the sector its flight plan
+  places it in. They are also shown in the preview of what a sector will bring with it, and accepted
+  without flashing on the receiving side.
 
 ## [0.3.8.3] - 2026-12-06
 
