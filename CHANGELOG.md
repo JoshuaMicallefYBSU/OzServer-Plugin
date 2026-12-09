@@ -4,6 +4,15 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.5] - 2026-12-09
+
+### Fixed
+
+- **The 150 hours for six ENR extensions now match stats.vatsim.net.** Your hours at C1 and above
+  are added up from every ATC session VATSIM has on record, as stats.vatsim.net shows them. VATSIM's
+  summary totals, used until now, could leave whole sessions out and keep a controller with more
+  than 150 hours on four extensions.
+
 ## [0.3.8.4] - 2026-12-09
 
 ### Fixed

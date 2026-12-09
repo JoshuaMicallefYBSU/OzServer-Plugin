@@ -13,8 +13,8 @@ namespace OzServerPlugin;
 // VSCS frequency - a primary with its sub-sectors counts once, a sub-sector held on its own counts
 // once - so the limit is also what keeps the VSCS panel workable.
 //
-// Hours come from VATSIM's public member statistics (c1 and every rating above it), fetched once
-// per connection. Until they arrive, or if VATSIM cannot be reached, the higher limit applies: a
+// Hours are the controller's ATC sessions at C1 and every rating above it, from VATSIM's public
+// session history, fetched once per connection. Until they arrive, or if VATSIM cannot be reached, the higher limit applies: a
 // slow API must never stop a controller extending.
 //
 // Enforced here, in the plugin, wherever this controller adds a position themselves: a transmit
@@ -65,10 +65,7 @@ static class ExtensionLimit
 
         try
         {
-            var body = await Http.GetStringAsync($"https://api.vatsim.net/v2/members/{cid}/stats").ConfigureAwait(false);
-            var stats = JObject.Parse(body);
-            var hours = new[] { "c1", "c2", "c3", "i1", "i2", "i3" }
-                .Sum(rating => stats.Value<double?>(rating) ?? 0);
+            var hours = await ControllerHoursAsync(cid).ConfigureAwait(false);
             if (session != _session)
                 return;
             _hours = hours;
@@ -79,6 +76,39 @@ static class ExtensionLimit
         {
             ActionLog.Log("Primary", $"Couldn't read controller hours from VATSIM ({ex.Message}) - allowing {MaxPositions - 1} extensions",
                 new { action = "extension_limit_unknown", max_positions = MaxPositions });
+        }
+    }
+
+    // VATSIM network ratings C1 (5) to I3 (10).
+    const int FirstControllerRating = 5;
+    const int LastControllerRating = 10;
+    const int PageSize = 1000;
+
+    // Every ATC session at C1 and above, added up the way stats.vatsim.net does. VATSIM's
+    // /members/{cid}/stats totals leave some sessions out (a 24-hour session counted on
+    // stats.vatsim.net was missing from them), so they are not used.
+    static async Task<double> ControllerHoursAsync(int cid)
+    {
+        double hours = 0;
+        for (var offset = 0; ; offset += PageSize)
+        {
+            var body = await Http.GetStringAsync($"https://api.vatsim.net/v2/members/{cid}/atc?limit={PageSize}&offset={offset}").ConfigureAwait(false);
+            var page = JObject.Parse(body);
+            var items = page["items"] as JArray ?? new JArray();
+            foreach (var item in items)
+            {
+                var connection = item["connection_id"];
+                var rating = connection?.Value<int?>("rating") ?? 0;
+                if (connection == null || rating < FirstControllerRating || rating > LastControllerRating)
+                    continue;
+                var start = connection.Value<DateTime?>("start");
+                var end = connection.Value<DateTime?>("end");
+                if (start is { } s && end is { } e && e > s)
+                    hours += (e - s).TotalHours;
+            }
+            var total = page.Value<int?>("count") ?? 0;
+            if (items.Count < PageSize || offset + items.Count >= total)
+                return hours;
         }
     }
 
