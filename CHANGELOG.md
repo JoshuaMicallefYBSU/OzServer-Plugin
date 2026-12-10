@@ -4,6 +4,16 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.6] - 2026-12-10
+
+### Fixed
+
+- **Rejecting the "request this sector?" prompt no longer crashes vatSys.** Choosing Reject after
+  transmitting on a frequency another controller holds put the line back on Receive from the
+  button click, which sent vatSys's audio update into an endless loop until it closed. The same
+  could happen from any OzServer button that changes a VSCS line, including the Sector
+  Configuration window's; every one of them is now safe.
+
 ## [0.3.8.5] - 2026-12-09
 
 ### Fixed

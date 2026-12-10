@@ -37,7 +37,9 @@ public partial class MessageView : VatSysView
             Height = ButtonHeight,
             Margin = new Thickness(Buttons.Children.Count == 0 ? 0 : ButtonGap, 0, 0, 0)
         };
-        button.Click += (_, _) => onClick();
+        // Under vatSys's context: a button that ends up changing a VSCS line from a WPF click
+        // overflows the stack inside vatSys otherwise (UiThread.EnterVatSysContext).
+        button.Click += (_, _) => UiThread.FromWpf(onClick);
         Buttons.Children.Add(button);
         return button;
     }

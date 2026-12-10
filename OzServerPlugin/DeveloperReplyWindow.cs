@@ -29,9 +29,10 @@ public class DeveloperReplyWindow : WpfForm
         StartPosition = FormStartPosition.CenterScreen;
 
         _view = new DeveloperReplyView($"Re: {title}", MaxLength);
-        // async void through the lambda: SendAsync catches everything itself.
-        _view.SendButton.Click += async (_, _) => await SendAsync();
-        _view.CancelButton.Click += (_, _) => Close();
+        // Fire-and-forget: SendAsync catches everything itself. Started under vatSys's context
+        // (UiThread.FromWpf), so its continuations come back on the WinForms message loop.
+        _view.SendButton.Click += (_, _) => UiThread.FromWpf(() => _ = SendAsync());
+        _view.CancelButton.Click += (_, _) => UiThread.FromWpf(Close);
         SetView(_view, sizeToContent: true);
 
         FocusWhenShown(_view.Reply);

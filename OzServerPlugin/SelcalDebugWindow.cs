@@ -74,7 +74,7 @@ sealed class SelcalDebugWindow : WpfForm
         };
         _view.CheckButton.Click += (_, _) => Check();
         _view.PlayButton.Click += (_, _) => Play();
-        _view.TransmitButton.Click += (_, _) => Transmit();
+        _view.TransmitButton.Click += (_, _) => UiThread.FromWpf(Transmit);
 
         SetView(_view, sizeToContent: false);
 

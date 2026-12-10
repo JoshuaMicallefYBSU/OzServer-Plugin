@@ -200,22 +200,24 @@ public class OzServerSectorsWindow : WpfForm
         {
             tree.CanSelect = CanSelectNode;
             tree.IsFlagged = node => IsStagedNode(node) || IsFlashingHeading(node);
-            tree.NodeMouseClick += TreeView_NodeMouseClick;
+            tree.NodeMouseClick += (t, n) => UiThread.FromWpf(() => TreeView_NodeMouseClick(t, n));
         }
         _currSectorsView.AfterSelect += CurrSectorsView_AfterSelect;
         _availSectorsView.AfterSelect += AvailSectorsView_AfterSelect;
         _requestedChangesView.AfterSelect += RequestedChangesView_AfterSelect;
 
+        // Every click runs under vatSys's own SynchronizationContext (UiThread.FromWpf): one that
+        // reaches a VSCS line from WPF's context overflows the stack inside vatSys's AFV.
         _arrowButton.Content = ArrowIdle;
-        _arrowButton.Click += (_, _) => ArrowButton_Click(this, EventArgs.Empty);
+        _arrowButton.Click += (_, _) => UiThread.FromWpf(() => ArrowButton_Click(this, EventArgs.Empty));
         // Accept/Reject while a row under Release Sector Jurisdiction is selected; Apply/Cancel for
         // everything else - see UpdateActionButtons.
-        _acceptButton.Click += (_, _) => PrimaryActionClicked();
-        _rejectButton.Click += (_, _) => SecondaryActionClicked();
+        _acceptButton.Click += (_, _) => UiThread.FromWpf(PrimaryActionClicked);
+        _rejectButton.Click += (_, _) => UiThread.FromWpf(SecondaryActionClicked);
 
         // A ToggleButton turns itself off when clicked while on; the mode decides which is on.
-        _availableModeButton.Click += (_, _) => SetSectorListMode(SectorListMode.Available);
-        _controlledModeButton.Click += (_, _) => SetSectorListMode(SectorListMode.Controlled);
+        _availableModeButton.Click += (_, _) => UiThread.FromWpf(() => SetSectorListMode(SectorListMode.Available));
+        _controlledModeButton.Click += (_, _) => UiThread.FromWpf(() => SetSectorListMode(SectorListMode.Controlled));
         SyncModeButtons();
 
         // No separate Apply/Cancel along the bottom: the buttons under Planned Changes do both jobs
