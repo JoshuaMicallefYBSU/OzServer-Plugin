@@ -4,6 +4,15 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.7] - 2026-12-14
+
+### Added
+
+- **TAS checks for the OzServer team.** For every flight you track, OzServer now checks whether it is
+  flying the TAS in its flight plan, as the OzTAS plugin did: each leg is timed against vatSys's
+  estimate, while the aircraft is within 4,000 ft of its RFL, on its route and not vectored. The
+  checks go to the OzServer console only. Nothing changes in vatSys.
+
 ## [0.3.8.6] - 2026-12-10
 
 ### Fixed

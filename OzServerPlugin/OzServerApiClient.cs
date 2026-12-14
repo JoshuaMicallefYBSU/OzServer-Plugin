@@ -205,6 +205,38 @@ public class OzServerExternalControllerDto
     [JsonProperty("sectors")] public List<string> Sectors { get; set; } = new();
 }
 
+// One tracked flight's TAS check (POST /tas) - see TasMonitor.
+public class OzServerTasFlightDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    // The waypoint being flown to, and vatSys's TAS-based estimate for it when the last one was passed.
+    [JsonProperty("waypoint")] public string? Waypoint { get; set; }
+    [JsonProperty("eto")] public DateTime? Eto { get; set; }
+    // When the aircraft will get there at its groundspeed, and how far that is from the estimate
+    // (seconds, late positive).
+    [JsonProperty("projected")] public DateTime? Projected { get; set; }
+    [JsonProperty("projected_delta_seconds")] public int? ProjectedDeltaSeconds { get; set; }
+    // The last waypoint passed on a leg that counted.
+    [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
+    // monitoring, waiting (for the next waypoint), level, vectored or off_route - the last three
+    // mean the leg will not count.
+    [JsonProperty("status")] public string Status { get; set; } = "";
+    [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
+    [JsonProperty("altitude")] public int? Altitude { get; set; }
+    [JsonProperty("rfl")] public int? Rfl { get; set; }
+    [JsonProperty("tas")] public int? Tas { get; set; }
+    [JsonProperty("ground_speed")] public int? GroundSpeed { get; set; }
+}
+
+public class OzServerTasResultDto
+{
+    [JsonProperty("waypoint")] public string Waypoint { get; set; } = "";
+    [JsonProperty("eto")] public DateTime Eto { get; set; }
+    [JsonProperty("ato")] public DateTime Ato { get; set; }
+    // ATO minus ETO: late positive.
+    [JsonProperty("delta_seconds")] public int DeltaSeconds { get; set; }
+}
+
 // What this client's vatSys sees of one other controller (POST /network/controllers).
 public class OzServerNetworkControllerDto
 {
@@ -811,6 +843,10 @@ public class OzServerApiClient
     // Every controller this client's vatSys can see - see ExternalControl.
     public Task ReportNetworkControllersAsync(IEnumerable<OzServerNetworkControllerDto> controllers) =>
         PostAsync("/network/controllers", new { controllers = controllers.ToArray() });
+
+    // The TAS checks of every flight this controller tracks - see TasMonitor.
+    public Task ReportTasAsync(IEnumerable<OzServerTasFlightDto> flights) =>
+        PostAsync("/tas", new { flights = flights.ToArray() });
 
     public Task<OzServerArrivalViewersDto> ReportArrivalListsOpenAsync(IEnumerable<string> airports) =>
         PostAsync<OzServerArrivalViewersDto>("/arrivals/viewing", new { airports = airports.ToArray() });
