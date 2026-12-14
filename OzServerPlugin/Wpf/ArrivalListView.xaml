@@ -23,8 +23,9 @@
                 <ColumnDefinition Width="2" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <wpf:ArrivalBadge x:Name="ConnectedBadge" Grid.Column="0" />
-            <wpf:ArrivalBadge x:Name="FmpBadge" Grid.Column="2" />
+            <!-- A host, filled in code (see the .xaml.cs): this file names none of the plugin's own control types. -->
+            <Border x:Name="ConnectedBadgeHost" Grid.Column="0" />
+            <Border x:Name="FmpBadgeHost" Grid.Column="2" />
         </Grid>
 
         <!--

@@ -8,9 +8,15 @@ namespace OzServerPlugin.Wpf;
 // See ArrivalListView.xaml. ArrivalListWindow puts the strips into Scroller.
 public partial class ArrivalListView : VatSysView
 {
+    // Made here and put into the XAML's hosts, not named in the XAML - see VatSysView.NoOwnTypesInXaml.
+    public ArrivalBadge ConnectedBadge { get; } = new();
+    public ArrivalBadge FmpBadge { get; } = new();
+
     public ArrivalListView()
     {
         InitializeComponent();
+        ConnectedBadgeHost.Child = ConnectedBadge;
+        FmpBadgeHost.Child = FmpBadge;
     }
 }
 

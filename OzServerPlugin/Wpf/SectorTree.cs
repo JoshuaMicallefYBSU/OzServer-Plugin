@@ -44,6 +44,9 @@ public sealed class SectorTree : ListBox
         // full would otherwise build every row's visuals on every rebuild.
         VirtualizingPanel.SetIsVirtualizing(this, true);
         VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
+        // Theme.xaml's style by key: one keyed by this type would match the first build vatSys
+        // loaded - see VatSysView.NoOwnTypesInXaml.
+        SetResourceReference(StyleProperty, "SectorTreeStyle");
     }
 
     public SectorNodeCollection Nodes { get; }

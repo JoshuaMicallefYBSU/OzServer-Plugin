@@ -7,6 +7,15 @@ namespace OzServerPlugin.Wpf;
 // vatSys to hold app-wide resources, so the theme is merged into each view's own resources, here,
 // before the derived view's InitializeComponent runs - which is what lets its XAML use the theme's
 // StaticResources anywhere, the root element's own attributes included.
+//
+// NoOwnTypesInXaml: no XAML of the plugin's may create, or style by type, a control of the plugin's
+// own (SectorTree, ArrivalBadge, ...). Put a plain host (a Border) in the XAML and fill it in the
+// code-behind. When an update is applied as vatSys starts (LaunchHandover), two builds named
+// OzServerPlugin are loaded at once, and WPF resolves the plugin's types in XAML to the first one,
+// the outgoing build - whatever version the resource names. The incoming build's view then cannot
+// cast that control to its own type: vatSys closed on opening the Sectors window after 0.3.8.7
+// handed over to 0.3.8.8 (14 Dec 2026), and the Arrival List did the same. The root element (this
+// class) and x:Static values are safe: the root is the view itself, and a static is only a value.
 public class VatSysView : UserControl
 {
     // One instance for every view: its styles, templates and brushes are sealed or frozen once used,

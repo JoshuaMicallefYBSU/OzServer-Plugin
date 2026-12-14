@@ -124,7 +124,9 @@
         </Setter>
     </Style>
 
-    <Style TargetType="{x:Type wpf:SectorTree}" BasedOn="{StaticResource {x:Type ListBox}}">
+    <!-- Keyed, not by type: SectorTree takes it itself (see its constructor). A style for one of the
+         plugin's own types would match the first build vatSys loaded - see VatSysView. -->
+    <Style x:Key="SectorTreeStyle" TargetType="{x:Type ListBox}" BasedOn="{StaticResource {x:Type ListBox}}">
         <Setter Property="ItemContainerStyle" Value="{StaticResource SectorTreeRowStyle}" />
         <Setter Property="Background" Value="{toolbox:VatSysColour WindowBackground}" />
     </Style>

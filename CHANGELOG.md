@@ -4,6 +4,16 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Fixed
+
+- **vatSys no longer closes when you open an OzServer window after an update.** When OzServer
+  updated itself as vatSys started, its windows could not be built in that session: opening the
+  Sectors window or the Arrival List closed vatSys, and the message windows could do the same. They
+  now open normally, and a window that does fail to open is reported in the Errors window instead
+  of closing vatSys.
+
 ## [0.3.8.8] - 2026-12-14
 
 ### Added

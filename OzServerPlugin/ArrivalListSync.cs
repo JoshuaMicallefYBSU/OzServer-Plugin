@@ -196,8 +196,12 @@ sealed class ArrivalListSync
     }
 
     // UI thread.
-    void Open(string airport, Rectangle? bounds)
+    void Open(string airport, Rectangle? bounds) => UiThread.Guard(() => OpenUnguarded(airport, bounds))();
+
+    void OpenUnguarded(string airport, Rectangle? bounds)
     {
+        // Guarded: a window that fails to build (14 Dec 2026 - see VatSysView.NoOwnTypesInXaml) is
+        // reported in the Errors window, instead of the exception closing vatSys.
         if (_windows.TryGetValue(airport, out var existing) && !existing.IsDisposed)
         {
             existing.BringToFront();

@@ -249,12 +249,12 @@ public class Plugin : IPlugin
         // A debug window for SELCAL32 (Selcal32.cs). Not one of _ozServerMenuItems: it has nothing to
         // do with OzServer, and stays when OzServer is turned off.
         var selcalDebugItem = new ToolStripMenuItem("SELCAL Debug");
-        selcalDebugItem.Click += (_, _) =>
+        selcalDebugItem.Click += (_, _) => UiThread.Guard(() =>
         {
             if (_selcalDebugWindow == null || _selcalDebugWindow.IsDisposed)
                 _selcalDebugWindow = new SelcalDebugWindow();
             ShowWindow(_selcalDebugWindow);
-        };
+        })();
         MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
             CustomToolStripMenuItemWindowType.Main,
             CustomToolStripMenuItemCategory.Tools,
@@ -630,8 +630,12 @@ public class Plugin : IPlugin
         }
     }
 
-    void OpenSectorsWindow()
+    void OpenSectorsWindow() => UiThread.Guard(OpenSectorsWindowUnguarded)();
+
+    void OpenSectorsWindowUnguarded()
     {
+        // Guarded: a window that fails to build (14 Dec 2026 - see VatSysView.NoOwnTypesInXaml) is
+        // reported in the Errors window, instead of the exception closing vatSys.
         if (OzServerMode.Disabled)
             return;
 
