@@ -4,6 +4,25 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.3.8.8] - 2026-12-14
+
+### Added
+
+- **A recommended TAS for flights running early or late.** The TAS checks now send when each leg
+  began and the TAS it was flown at, so the OzServer console can show the TAS that would have got
+  vatSys's estimate right, to the nearest 10 kt.
+
+### Fixed
+
+- **Your extra frequencies come back after a reconnect.** OzServer asked vatSys for them before the
+  voice connection (AFV) was up, so vatSys showed "AFV: Could not find frequency" for each and left
+  them dead on the panel: ELW reconnected with BLA, MUN and WON on Transmit and got none of them.
+  They are now asked for once AFV has connected, and a line left without transceivers is asked for
+  again.
+- **TAS checks carry on through a reconnect or a handoff.** A flight picked up part way between
+  two waypoints, after a reconnect, a vatSys restart or a handoff, now keeps the leg already being
+  timed, so the next waypoint is still checked. VOZ867's ARRAN went unrecorded after a restart.
+
 ## [0.3.8.7] - 2026-12-14
 
 ### Added

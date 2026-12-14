@@ -212,6 +212,9 @@ public class OzServerTasFlightDto
     // The waypoint being flown to, and vatSys's TAS-based estimate for it when the last one was passed.
     [JsonProperty("waypoint")] public string? Waypoint { get; set; }
     [JsonProperty("eto")] public DateTime? Eto { get; set; }
+    // When the leg began and the TAS it is timed at - for the console's recommended TAS.
+    [JsonProperty("leg_start")] public DateTime? LegStart { get; set; }
+    [JsonProperty("leg_tas")] public int? LegTas { get; set; }
     // When the aircraft will get there at its groundspeed, and how far that is from the estimate
     // (seconds, late positive).
     [JsonProperty("projected")] public DateTime? Projected { get; set; }
@@ -235,6 +238,27 @@ public class OzServerTasResultDto
     [JsonProperty("ato")] public DateTime Ato { get; set; }
     // ATO minus ETO: late positive.
     [JsonProperty("delta_seconds")] public int DeltaSeconds { get; set; }
+    // When the leg began and the TAS it was timed at - for the console's recommended TAS.
+    [JsonProperty("start")] public DateTime? Start { get; set; }
+    [JsonProperty("tas")] public int? Tas { get; set; }
+}
+
+// POST /tas's answer: the legs OzServer carried over from whoever reported a flight before, for
+// flights this client picked up part way along a leg.
+public class OzServerTasReportResultDto
+{
+    [JsonProperty("legs")] public List<OzServerTasCarriedLegDto> Legs { get; set; } = new();
+}
+
+public class OzServerTasCarriedLegDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("waypoint")] public string Waypoint { get; set; } = "";
+    [JsonProperty("eto")] public DateTime Eto { get; set; }
+    [JsonProperty("leg_start")] public DateTime? LegStart { get; set; }
+    [JsonProperty("leg_tas")] public int? LegTas { get; set; }
+    [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
+    [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
 }
 
 // What this client's vatSys sees of one other controller (POST /network/controllers).
@@ -845,8 +869,8 @@ public class OzServerApiClient
         PostAsync("/network/controllers", new { controllers = controllers.ToArray() });
 
     // The TAS checks of every flight this controller tracks - see TasMonitor.
-    public Task ReportTasAsync(IEnumerable<OzServerTasFlightDto> flights) =>
-        PostAsync("/tas", new { flights = flights.ToArray() });
+    public Task<OzServerTasReportResultDto> ReportTasAsync(IEnumerable<OzServerTasFlightDto> flights) =>
+        PostAsync<OzServerTasReportResultDto>("/tas", new { flights = flights.ToArray() });
 
     public Task<OzServerArrivalViewersDto> ReportArrivalListsOpenAsync(IEnumerable<string> airports) =>
         PostAsync<OzServerArrivalViewersDto>("/arrivals/viewing", new { airports = airports.ToArray() });

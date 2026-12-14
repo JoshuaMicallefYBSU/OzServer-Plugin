@@ -65,6 +65,9 @@ public class AfvSectorClaimer
     readonly HashSet<string> _transmitToRestore = new(StringComparer.OrdinalIgnoreCase);
     int _transmitRestoreAttemptsLeft;
 
+    // What the reconnect recalled, for the log line once the restore is over (LogPanelAfterRestore).
+    readonly List<string> _recalled = new();
+
     // Keeps the memory from ageing out under a controller who leaves the panel alone - see
     // VscsTransmitMemory.Touch.
     static readonly TimeSpan MemoryTouchInterval = TimeSpan.FromMinutes(1);
@@ -85,7 +88,11 @@ public class AfvSectorClaimer
         });
         // A list left over from an ended session must not be applied to whatever position this
         // client connects as next.
-        Network.Disconnected += (_, _) => RunOnUiThread(StopTransmitRestore);
+        Network.Disconnected += (_, _) => RunOnUiThread(() =>
+        {
+            StopTransmitRestore();
+            _recalled.Clear();
+        });
         // Re-baselines through Init() only when the primary callsign has changed since Init() last
         // ran, i.e. for a position change. Init() resets MMI.SectorsControlled to the position's
         // defaults, which for a line added mid-session would take every extension off the scope
@@ -298,8 +305,12 @@ public class AfvSectorClaimer
         //
         // By Network.Callsign, which is correct at once: Network.Me can still be null just after
         // Connected, and the memory would then be passed over for the whole session.
+        _recalled.Clear();
         foreach (var line in VscsTransmitMemory.Recall(Network.Callsign))
+        {
             _transmitToRestore.Add(line);
+            _recalled.Add(line);
+        }
 
         if (_transmitToRestore.Count == 0)
             return;
@@ -312,6 +323,28 @@ public class AfvSectorClaimer
     {
         _transmitToRestore.Clear();
         _transmitRestoreTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+    }
+
+    // Each line with its state and transceiver count: a line with none is dead (VscsLines.IsDead).
+    static string[] PanelState() => Audio.VSCSFrequencies
+        .Select(f => $"{f.Name}:{(f.Transmit ? "TX" : f.Receive ? "RX" : "idle")}/{VscsLines.TransceiverCount(f)?.ToString() ?? "?"}")
+        .ToArray();
+
+    // What the panel looks like once the restore is over, so a frequency missing after a reconnect
+    // can be explained from the log.
+    void LogPanelAfterRestore()
+    {
+        if (OzServerMode.Disabled || !Network.IsConnected || _recalled.Count == 0)
+            return;
+
+        ActionLog.Log("Primary", $"VSCS after reconnecting: {string.Join(", ", PanelState())}", new
+        {
+            action = "vscs_after_restore",
+            recalled = _recalled.ToArray(),
+            on_panel = PanelState(),
+            valid_atc = Network.ValidATC,
+            afv_connected = Audio.IsAFVConnected
+        });
     }
 
     void RetryTransmitRestore()
@@ -353,6 +386,7 @@ public class AfvSectorClaimer
             }
 
             StopTransmitRestore();
+            LogPanelAfterRestore();
             return;
         }
 
@@ -381,7 +415,8 @@ public class AfvSectorClaimer
             // a session - so the line is kept for a later pass. A line vatSys never loads (an
             // extension's, added during the last session) is asked for once the sector is ours
             // again, and comes back on Transmit - see VscsLines.
-            if (frequency == null)
+            // A dead line (VscsLines.IsDead) is as good as none: transmitting on it carries nothing.
+            if (frequency == null || (VscsLines.IsDead(frequency) && !frequency.IsHF))
             {
                 var awaited = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == name);
                 if (awaited != null && VscsLines.IsHf(awaited) && !PositionCallsign.IsOwn(name))

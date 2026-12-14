@@ -37,11 +37,49 @@ static class VscsLines
     // with a log line.
     static readonly TimeSpan PendingWindow = TimeSpan.FromSeconds(45);
 
+    // How long a line waits for AFV to connect before it is asked for: AFV comes up some way behind
+    // the network connection, ~25 s for ML-ELW_CTR on 14 Dec 2026.
+    static readonly TimeSpan AfvWaitWindow = TimeSpan.FromMinutes(2);
+    // How often a line that came back without transceivers is asked for again.
+    const int MaxReloads = 2;
+
     sealed class Pending
     {
         public string SectorName = "";
         public string Reason = "";
         public DateTime Until;
+        // Asked of vatSys (Audio.LoadFrequency) - only once AFV is connected; see LoadNow.
+        public bool Loaded;
+        public int Reloads;
+    }
+
+    // A line vatSys added without a single transceiver: asked for before AFV was connected, its
+    // station lookup failed ("AFV: Could not find frequency") and it was left on the panel dead.
+    // ML-ELW_CTR (14 Dec 2026) had BLA, MUN and WON asked for 25 s before AFV came up; all three
+    // failed, were "put on Transmit" here, and carried nothing.
+    //
+    // vatSys keeps both lists internal, so they are read by reflection. Unreadable, no line is
+    // taken as dead.
+    public static bool IsDead(VSCSFrequency line) => TransceiverCount(line) == 0;
+
+    const System.Reflection.BindingFlags Internal = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+    static readonly System.Reflection.PropertyInfo? TransceiversProperty = typeof(VSCSFrequency).GetProperty("Transceivers", Internal);
+    static readonly System.Reflection.PropertyInfo? StationTransceiversProperty = typeof(VSCSFrequency).GetProperty("StationTransceivers", Internal);
+
+    // How many transceivers a line has, or null if that cannot be read.
+    public static int? TransceiverCount(VSCSFrequency line)
+    {
+        if (TransceiversProperty == null && StationTransceiversProperty == null)
+            return null;
+        try
+        {
+            return ((TransceiversProperty?.GetValue(line) as System.Collections.ICollection)?.Count ?? 0)
+                   + ((StationTransceiversProperty?.GetValue(line) as System.Collections.ICollection)?.Count ?? 0);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // By VSCS line name (the station callsign). Guarded by itself.
@@ -61,6 +99,16 @@ static class VscsLines
     public static Func<string, bool>? AwaitingRestore { private get; set; }
 
     public static bool IsRemoving(VSCSFrequency line) => ReferenceEquals(_removingLine, line);
+
+    // AFV.Connected is raised from AFV's own thread; the panel is vatSys's UI.
+    static void RunOnUiThread(Action action)
+    {
+        if (System.Windows.Forms.Application.OpenForms["MainForm"] is System.Windows.Forms.Control { IsHandleCreated: true } mainForm
+            && mainForm.InvokeRequired)
+            mainForm.BeginInvoke(UiThread.Guard(action));
+        else
+            UiThread.Guard(action)();
+    }
 
     static void RemoveLine(VSCSFrequency line)
     {
@@ -84,6 +132,8 @@ static class VscsLines
         // Transmit is refused until the network has confirmed the session as a controller - the
         // gate vatSys's own Transmit button uses - so a resume's lines wait for it.
         Network.ValidATCChanged += (_, _) => UiThread.Guard(ApplyPending)();
+        // Lines are only asked for once AFV is up - see LoadNow.
+        AFV.Connected += (_, _) => RunOnUiThread(ApplyPending);
         Network.Disconnected += (_, _) =>
         {
             lock (_pending)
@@ -281,27 +331,56 @@ static class VscsLines
 
         var lines = Audio.VSCSFrequencies;
         var line = lines.FirstOrDefault(f => string.Equals(f.Name, station, StringComparison.OrdinalIgnoreCase));
-        if (line != null && line.Transmit && line.Receive)
+        if (line != null && line.Transmit && line.Receive && !IsDead(line))
             return;
 
-        bool alreadyRequested;
+        Pending pending;
         lock (_pending)
         {
-            alreadyRequested = _pending.ContainsKey(station);
-            _pending[station] = new Pending { SectorName = sector.Name, Reason = reason, Until = DateTime.UtcNow + PendingWindow };
+            _pending.TryGetValue(station, out var before);
+            // Asked for already: kept as it is, with this reason, so a retry neither asks vatSys
+            // a second time nor waits any longer.
+            pending = before ?? new Pending { Until = DateTime.UtcNow + (Audio.IsAFVConnected ? PendingWindow : AfvWaitWindow) };
+            pending.SectorName = sector.Name;
+            pending.Reason = reason;
+            _pending[station] = pending;
         }
 
-        if (line != null)
+        // On the panel already (or dead there, to be asked for again): ApplyPending sees to it.
+        if (line != null || pending.Loaded)
         {
             ApplyPending();
             return;
         }
 
-        // Asked for already and still loading.
-        if (alreadyRequested)
+        if (!Audio.IsAFVConnected)
+        {
+            ActionLog.Log("Primary", $"VSCS line for {sector.Name} ({station}) waits for AFV to connect - {reason}", new
+            {
+                action = "vscs_line_waiting_for_afv",
+                sector = sector.Name,
+                station,
+                reason
+            });
             return;
+        }
 
-        if (lines.Count >= MaxLines && !MakeRoom(sector))
+        LoadNow(station, pending);
+    }
+
+    // Asks vatSys for a pending line. Only once AFV is connected: before then its station lookup
+    // fails, and vatSys leaves a dead line - see IsDead.
+    static void LoadNow(string station, Pending pending)
+    {
+        var sector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Name == pending.SectorName);
+        if (sector == null)
+        {
+            lock (_pending)
+                _pending.Remove(station);
+            return;
+        }
+
+        if (Audio.VSCSFrequencies.Count >= MaxLines && !MakeRoom(sector))
         {
             lock (_pending)
                 _pending.Remove(station);
@@ -310,13 +389,16 @@ static class VscsLines
 
         try
         {
+            pending.Loaded = true;
+            pending.Until = DateTime.UtcNow + PendingWindow;
             Audio.LoadFrequency(station, false);
-            ActionLog.Log("Primary", $"Adding a VSCS line for {sector.Name} ({station}) - {reason}", new
+            ActionLog.Log("Primary", $"Adding a VSCS line for {sector.Name} ({station}) - {pending.Reason}", new
             {
                 action = "vscs_line_requested",
                 sector = sector.Name,
                 station,
-                reason
+                reason = pending.Reason,
+                reload = pending.Reloads
             });
         }
         catch (Exception ex)
@@ -395,21 +477,68 @@ static class VscsLines
             {
                 lock (_pending)
                     _pending.Remove(station);
-                ActionLog.Log("Primary", $"VSCS line for {pending.SectorName} ({station}) didn't come on within {PendingWindow.TotalSeconds:0}s", new
+                ActionLog.Log("Primary", pending.Loaded
+                    ? $"VSCS line for {pending.SectorName} ({station}) didn't come on within {PendingWindow.TotalSeconds:0}s"
+                    : $"VSCS line for {pending.SectorName} ({station}) not added - AFV didn't connect within {AfvWaitWindow.TotalMinutes:0} min", new
                 {
                     action = "vscs_line_timed_out",
                     sector = pending.SectorName,
                     station,
-                    reason = pending.Reason
+                    reason = pending.Reason,
+                    loaded = pending.Loaded,
+                    afv_connected = Audio.IsAFVConnected
                 });
                 continue;
             }
 
-            if (!Network.IsConnected || !Network.ValidATC)
+            if (!Network.IsConnected)
                 continue;
 
             var line = Audio.VSCSFrequencies.FirstOrDefault(f => string.Equals(f.Name, station, StringComparison.OrdinalIgnoreCase));
+
+            // Dead on the panel - asked for before AFV was up. Taken off, and asked for again once
+            // AFV is connected; a line still dead after MaxReloads is left to the controller. Not
+            // a line this class asked for itself with AFV up: that one is trusted as vatSys gave it.
+            if (line != null && !pending.Loaded && IsDead(line) && !line.IsHF)
+            {
+                if (pending.Reloads >= MaxReloads)
+                {
+                    lock (_pending)
+                        _pending.Remove(station);
+                    ActionLog.Log("Primary", $"VSCS line for {pending.SectorName} ({station}) has no transceivers after {MaxReloads} tries - left as it is", new
+                    {
+                        action = "vscs_line_dead",
+                        sector = pending.SectorName,
+                        station,
+                        reason = pending.Reason,
+                        afv_connected = Audio.IsAFVConnected
+                    });
+                    continue;
+                }
+
+                ActionLog.Log("Primary", $"VSCS line for {pending.SectorName} ({station}) came without transceivers - asking for it again", new
+                {
+                    action = "vscs_line_dead_reload",
+                    sector = pending.SectorName,
+                    station,
+                    reason = pending.Reason,
+                    afv_connected = Audio.IsAFVConnected
+                });
+                pending.Reloads++;
+                pending.Loaded = false;
+                pending.Until = DateTime.UtcNow + AfvWaitWindow;
+                RemoveLine(line);
+                line = null;
+            }
+
             if (line == null)
+            {
+                if (!pending.Loaded && Audio.IsAFVConnected)
+                    LoadNow(station, pending);
+                continue;
+            }
+
+            if (!Network.ValidATC)
                 continue;
 
             lock (_pending)

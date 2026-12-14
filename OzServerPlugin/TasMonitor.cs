@@ -40,6 +40,10 @@ public sealed class TasMonitor
         // The waypoint being flown to, and vatSys's TAS-based estimate for it when the last one was passed.
         public string? Waypoint;
         public DateTime? Eto;
+        // When the leg began (the ATO of the waypoint it starts from), and the TAS it is timed at:
+        // what the console's recommended TAS is worked out from.
+        public DateTime? Start;
+        public int? Tas;
         // Why this leg will not count, once anything has broken it.
         public string? Spoiled;
         public OzServerTasResultDto? Last;
@@ -65,7 +69,8 @@ public sealed class TasMonitor
         try
         {
             var flights = Check();
-            await _api.ReportTasAsync(flights).ConfigureAwait(false);
+            var result = await _api.ReportTasAsync(flights).ConfigureAwait(false);
+            TakeOver(result.Legs);
         }
         catch (Exception ex)
         {
@@ -74,6 +79,29 @@ public sealed class TasMonitor
         finally
         {
             Interlocked.Exchange(ref _running, 0);
+        }
+    }
+
+    // Legs OzServer carried over for flights picked up part way along one - after a reconnect, a
+    // vatSys restart or a handoff - from whoever reported them before. Timed from here as though
+    // this client had seen the previous waypoint passed itself. ML-ELW_CTR restarted vatSys between
+    // DOSEL and ARRAN (14 Dec 2026), and VOZ867's ARRAN went untimed.
+    void TakeOver(IEnumerable<OzServerTasCarriedLegDto> carried)
+    {
+        lock (_legs)
+        {
+            foreach (var c in carried)
+            {
+                if (!_legs.TryGetValue(c.Callsign, out var leg) || leg.Eto != null
+                    || !string.Equals(leg.Waypoint, c.Waypoint, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                leg.Eto = c.Eto.ToUniversalTime();
+                leg.Start = c.LegStart?.ToUniversalTime();
+                leg.Tas = c.LegTas ?? leg.Tas;
+                leg.Spoiled ??= c.LegSpoiled;
+                leg.Last ??= c.Last;
+            }
         }
     }
 
@@ -137,18 +165,22 @@ public sealed class TasMonitor
                     var ato = Time(passed.ATO)!.Value;
                     leg.Last = new OzServerTasResultDto
                     {
-                        Waypoint = leg.Waypoint, Eto = eto, Ato = ato, DeltaSeconds = (int)Math.Round((ato - eto).TotalSeconds)
+                        Waypoint = leg.Waypoint, Eto = eto, Ato = ato, DeltaSeconds = (int)Math.Round((ato - eto).TotalSeconds),
+                        Start = leg.Start, Tas = leg.Tas
                     };
                 }
             }
 
             // The next leg starts, with vatSys's estimate for its end as it stands now. A flight
-            // first seen part way along a leg waits for the next waypoint: its estimate may no
-            // longer be the TAS-based one.
+            // first seen part way along a leg has no estimate of its own - it may no longer be the
+            // TAS-based one - and takes over the one OzServer kept from whoever reported the flight
+            // before (TakeOver); with none kept, it waits for the next waypoint.
             var target = route[next];
             leg.Waypoint = target.Intersection?.Name;
             // An estimate a controller entered (IsPETO) leaves vatSys's own, TAS-based one in SETO.
             leg.Eto = leg.Overflown == int.MinValue ? null : Time(target.IsPETO ? target.SETO : target.ETO);
+            leg.Start = leg.Overflown == int.MinValue || overflown < 0 ? null : Time(route[overflown].ATO) ?? now;
+            leg.Tas = fdr.TAS > 0 ? fdr.TAS : null;
             leg.Spoiled = null;
             leg.Overflown = overflown;
         }
@@ -174,6 +206,8 @@ public sealed class TasMonitor
             Callsign = fdr.Callsign,
             Waypoint = leg.Waypoint,
             Eto = leg.Eto,
+            LegStart = leg.Eto != null ? leg.Start : null,
+            LegTas = leg.Eto != null ? leg.Tas : null,
             Projected = projected,
             ProjectedDeltaSeconds = projected is { } p && leg.Eto is { } e ? (int)Math.Round((p - e).TotalSeconds) : null,
             Last = leg.Last,
