@@ -4,7 +4,15 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
-## [Unreleased]
+## [0.3.8.9] - 2026-12-15
+
+### Changed
+
+- **On a SweatBox, OzServer now handles sector ownership only.** Claiming, requesting and handing
+  over sectors, the Sectors window and VSCS work as on live VATSIM. Everything else is left to
+  vatSys: flight plans aren't shared or brought back, tags don't move with sectors or come back
+  after a disconnect, flights aren't coupled or activated automatically, and the ATIS, Arrival Lists,
+  TAS checks and FMP display levels are vatSys's own.
 
 ### Fixed
 
@@ -13,6 +21,13 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
   Sectors window or the Arrival List closed vatSys, and the message windows could do the same. They
   now open normally, and a window that does fail to open is reported in the Errors window instead
   of closing vatSys.
+- **Arrival List strips can be dragged all the way down the window.** A strip dragged below the
+  last one in the list disappeared once it passed the end of the list. It now follows the mouse to
+  the bottom of the window, and dropping it anywhere below the list puts it last in the sequence.
+- **Flights departing under your airspace are no longer activated and flashed at you.** A flight
+  climbing out of an aerodrome below a sector you hold, such as Dubbo under BKE, counted as outside
+  your airspace and was activated as an inbound, flashing its tag at you as a handoff. It is now left
+  pre-active for you to activate when the pilot calls, as for one departing inside your sector.
 
 ## [0.3.8.8] - 2026-12-14
 
