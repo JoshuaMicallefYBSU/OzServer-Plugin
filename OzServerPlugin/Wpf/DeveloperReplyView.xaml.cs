@@ -8,5 +8,6 @@ public partial class DeveloperReplyView : VatSysView
         InitializeComponent();
         Subject.Text = subject;
         Reply.MaxLength = maxLength;
+        ScrollBarHost.Attach(Reply, "PART_ContentHost");
     }
 }

@@ -17,6 +17,7 @@ public partial class ArrivalListView : VatSysView
         InitializeComponent();
         ConnectedBadgeHost.Child = ConnectedBadge;
         FmpBadgeHost.Child = FmpBadge;
+        ScrollBarHost.Fill(ScrollBarSlot, Scroller);
     }
 }
 

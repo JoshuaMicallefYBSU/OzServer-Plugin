@@ -117,6 +117,9 @@ static class Program
         Application.Run();
         Report("after vatSys's message loop has been idle", vatSys, registry);
 
+        if (_scenario == "windows")
+            OpenWindows();
+
         // Long enough for PluginUpdater's own check, three seconds after the plugin starts, and
         // for the downloads the slow scenarios hold back.
         var settle = _scenario.StartsWith("slow") ? 16000 : 6000;
@@ -175,6 +178,95 @@ static class Program
             slot.SetValue(null, shell);
         else
             type.GetProperties(Any).First(p => p.PropertyType == type).SetValue(null, shell);
+    }
+
+    // Opens each of the newest build's windows while both builds are loaded, as a controller does
+    // after an update applied as vatSys starts, and reports what each one threw - its XAML, its
+    // templates (applied when the window is laid out) and its Loaded handlers all run here. A
+    // window that names one of the plugin's own types in its XAML gets the outgoing build's
+    // instead (see VatSysView), which no single-build check can show.
+    static void OpenWindows()
+    {
+        Console.WriteLine("\n--- the incoming build's windows, opened with both builds loaded ---");
+        var incoming = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => a.GetName().Name == "OzServerPlugin")
+            .OrderByDescending(a => a.GetName().Version)
+            .First();
+
+        var longMessage = string.Join(" ", Enumerable.Repeat("A message long enough that its pane has to scroll.", 30));
+        var views = new (string Name, object[] Args)[]
+        {
+            ("MessageView", new object[] { longMessage }),
+            ("ArrivalListView", new object[0]),
+            ("SectorsWindowView", new object[0]),
+            ("DeveloperReplyView", new object[] { "Subject", 500 }),
+            ("SelcalDebugView", new object[0])
+        };
+
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        foreach (var (name, args) in views)
+        {
+            var errors = new List<string>();
+            System.Windows.Threading.DispatcherUnhandledExceptionEventHandler onError = (_, e) =>
+            {
+                errors.Add(e.Exception.GetBaseException().Message);
+                e.Handled = true;
+            };
+            dispatcher.UnhandledException += onError;
+
+            System.Windows.Window window = null;
+            var scrollBars = 0;
+            try
+            {
+                var view = Activator.CreateInstance(incoming.GetType("OzServerPlugin.Wpf." + name, true), args);
+                window = new System.Windows.Window
+                {
+                    Content = view,
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                    Left = -20000,
+                    Top = -20000,
+                    Width = 600,
+                    Height = 500,
+                    ShowInTaskbar = false,
+                    ShowActivated = false
+                };
+                window.Show();
+                Settle(dispatcher);
+                scrollBars = CountScrollBars(window);
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex.GetBaseException().Message);
+            }
+            finally
+            {
+                try { window?.Close(); } catch { }
+                Settle(dispatcher);
+                dispatcher.UnhandledException -= onError;
+            }
+
+            Console.WriteLine(errors.Count == 0
+                ? $"  {name}: opened, with {scrollBars} of vatSys's scroll bars"
+                : $"  {name}: FAILED ({errors.Count}x) - {errors[0]}");
+        }
+    }
+
+    // The vatSysToolbox scroll bars drawn in a window, from either build.
+    static int CountScrollBars(System.Windows.DependencyObject root)
+    {
+        var count = root.GetType().FullName == "vatSysToolbox.Controls.CustomScrollBar" ? 1 : 0;
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            count += CountScrollBars(System.Windows.Media.VisualTreeHelper.GetChild(root, i));
+        return count;
+    }
+
+    // Runs the dispatcher until it has nothing left above idle: layout, templates, Loaded.
+    static void Settle(System.Windows.Threading.Dispatcher dispatcher)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
     }
 
     static object Held(object record) => record.GetType().GetField("plugin", Any).GetValue(record);

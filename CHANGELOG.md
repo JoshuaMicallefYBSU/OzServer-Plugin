@@ -4,6 +4,16 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Fixed
+
+- **OzServer's windows open without errors after an update.** In the session OzServer updated
+  itself as vatSys started, every OzServer window - the Sectors window, the Arrival List and the
+  message windows - put an error in the Errors window ("CustomScrollBar ... does not have a
+  resource") instead of opening properly. 0.3.8.9 fixed the windows themselves
+  but not vatSys's scroll bar inside them. They now open normally, scroll bar included.
+
 ## [0.3.8.9] - 2026-12-15
 
 ### Changed

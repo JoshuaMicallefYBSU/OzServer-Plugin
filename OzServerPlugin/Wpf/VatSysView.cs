@@ -16,6 +16,13 @@ namespace OzServerPlugin.Wpf;
 // cast that control to its own type: vatSys closed on opening the Sectors window after 0.3.8.7
 // handed over to 0.3.8.8 (14 Dec 2026), and the Arrival List did the same. The root element (this
 // class) and x:Static values are safe: the root is the view itself, and a static is only a value.
+//
+// "The plugin's own" includes vatSysToolbox (ThirdParty), which is compiled into the same DLL. Its
+// CustomScrollBar was still named in every window's XAML and templates in 0.3.8.9, and failed in
+// all of them after a launch-time update (15 Dec 2026); it is now built in code and put in place by
+// ScrollBarHost. Its plain controls (BeveledBorder, Chevron) and VatSysColour may stay in XAML: the
+// outgoing build's copy of a type with no XAML of its own, that nothing casts, draws the same.
+// tools\HandoverTest's "windows" scenario opens every view with two builds loaded.
 public class VatSysView : UserControl
 {
     // One instance for every view: its styles, templates and brushes are sealed or frozen once used,

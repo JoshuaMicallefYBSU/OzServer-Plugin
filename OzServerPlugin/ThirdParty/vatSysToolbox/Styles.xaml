@@ -552,11 +552,11 @@
                             </ScrollViewer>
                         </controls:BeveledBorder>
 
-                        <!-- Custom external scrollbar -->
-                        <controls:CustomScrollBar
+                        <!-- Custom external scrollbar: filled in code (OzServerPlugin.Wpf.ScrollBarHost) -->
+                        <Border
+                            x:Name="PART_ScrollBarHost"
                             Grid.Column="1"
-                            Margin="1,0,0,0"
-                            ScrollViewer="{Binding ElementName=PART_ScrollViewer}" />
+                            Margin="1,0,0,0" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -608,11 +608,11 @@
                             </ScrollViewer>
                         </controls:BeveledBorder>
 
-                        <!-- Custom external scrollbar -->
-                        <controls:CustomScrollBar
+                        <!-- Custom external scrollbar: filled in code (OzServerPlugin.Wpf.ScrollBarHost) -->
+                        <Border
+                            x:Name="PART_ScrollBarHost"
                             Grid.Column="1"
-                            Margin="1,0,0,0"
-                            ScrollViewer="{Binding ElementName=PART_InternalScrollViewer}" />
+                            Margin="1,0,0,0" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

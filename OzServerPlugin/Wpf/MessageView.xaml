@@ -28,9 +28,11 @@
                 </ScrollViewer>
             </controls:BeveledBorder>
 
-            <!-- Only while the message is longer than the pane - see MessageView.xaml.cs. -->
-            <controls:CustomScrollBar x:Name="ScrollBar" Grid.Column="1" Width="20" Margin="2,0,0,0"
-                                      Visibility="Collapsed" ScrollViewer="{Binding ElementName=Scroller}" />
+            <!--
+                The scroll bar, only while the message is longer than the pane - see MessageView.xaml.cs.
+                A host, filled in code: this file names none of the plugin's own control types.
+            -->
+            <Border x:Name="ScrollBarSlot" Grid.Column="1" Width="20" Margin="2,0,0,0" Visibility="Collapsed" />
         </Grid>
 
         <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,10" />

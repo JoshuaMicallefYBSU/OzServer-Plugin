@@ -133,7 +133,7 @@
 
     <!--
         A text box of several lines: Styles.xaml's sunken box, with vatSys's scroll bar beside it in
-        place of the Windows one.
+        place of the Windows one. Its view calls ScrollBarHost.Attach for the bar.
     -->
     <Style x:Key="MultilineTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource TextBoxBaseStyle}">
         <Setter Property="TextWrapping" Value="Wrap" />
@@ -154,8 +154,8 @@
                                               HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
                             </Border>
                         </controls:BeveledBorder>
-                        <controls:CustomScrollBar Grid.Column="1" Margin="1,0,0,0"
-                                                  ScrollViewer="{Binding ElementName=PART_ContentHost}" />
+                        <!-- Filled in code: ScrollBarHost.Attach(textBox, "PART_ContentHost"). -->
+                        <Border x:Name="PART_ScrollBarHost" Grid.Column="1" Margin="1,0,0,0" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

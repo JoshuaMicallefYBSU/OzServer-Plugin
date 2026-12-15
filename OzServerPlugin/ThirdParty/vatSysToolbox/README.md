@@ -10,12 +10,19 @@ README requires merging it into the plugin DLL with ILRepack. The plugin ships a
 
 What is here, and what changed from upstream:
 
-- `Styles.xaml` - unchanged. The plugin's additions are in `Wpf\Theme.xaml`, which merges it.
+- `Styles.xaml` - unchanged but for the ListBox and `CustomScrollViewerStyle` templates, which
+  leave an empty `PART_ScrollBarHost` where they named `CustomScrollBar` (see below). The plugin's
+  additions are in `Wpf\Theme.xaml`, which merges it.
 - `VatSysColours.cs`, `VatSysColourExtension.cs`, `VatSysFont.cs` - the design-time fallbacks are
   removed. Upstream decides it is in the XAML designer when the process is not named `vatSys`,
   which is also true of `tools\WindowShots`, and that harness must draw with the profile's real
   colours and fonts.
-- `Controls\` - `Bevel`, `BevelType`, `BeveledBorder`, `Chevron` and `CustomScrollBar`, unchanged.
+- `Controls\` - `Bevel`, `BevelType`, `BeveledBorder` and `Chevron`, unchanged. `CustomScrollBar`
+  is built in code (`CustomScrollBar.cs`) instead of from its own XAML, wires its mouse handlers
+  once rather than on every `Loaded`, and is named in no XAML: a template or view leaves a host for
+  it, which `Wpf\ScrollBarHost` fills. With two builds of the plugin loaded at once (an update
+  applied as vatSys starts), XAML gets the toolbox's types from the first build, and a scroll bar
+  from XAML failed in every window - see `Wpf\VatSysView.cs`.
 - `Converters\` - unchanged.
 
 Not copied: the dependency-injection helpers, `WindowManager`, `PopupForm`, messaging, the work

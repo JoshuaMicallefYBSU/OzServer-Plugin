@@ -1,16 +1,29 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using vatsys;
 
 namespace vatSysToolbox.Controls;
 
 /// <summary>
 /// A scroll bar with the vatSys style. Set <see cref="ScrollViewer"/> to the scroll viewer that it controls.
 /// </summary>
-public partial class CustomScrollBar : UserControl
+/// <remarks>
+/// Changed from upstream (see README.md): built in code rather than from its own XAML, and named in no XAML of
+/// the plugin's - put it in a host from code. When an update is applied as vatSys starts, two builds of the
+/// plugin are loaded at once, and XAML gets the plugin's own types (this one, and the parts its XAML named)
+/// from the first build loaded, so a scroll bar from XAML failed to load in every window (15 Dec 2026). See
+/// OzServerPlugin.Wpf.VatSysView.
+/// </remarks>
+public class CustomScrollBar : UserControl
 {
     bool _isDragging;
     Point _lastMousePosition;
+
+    readonly Chevron PART_ScrollUpButton;
+    readonly Chevron PART_ScrollDownButton;
+    readonly Grid PART_Track;
+    readonly Border PART_Thumb;
 
     /// <summary>
     /// Identifies the <see cref="ScrollViewer"/> dependency property.
@@ -36,24 +49,82 @@ public partial class CustomScrollBar : UserControl
     /// </summary>
     public CustomScrollBar()
     {
-        InitializeComponent();
+        // What upstream's CustomScrollBar.xaml laid out: a sunken bevel round a WindowButtonSelected
+        // well, a chevron button at each end, and between them the track with a raised thumb.
+        PART_ScrollUpButton = MakeChevron(Direction.Up);
+        PART_ScrollDownButton = MakeChevron(Direction.Down);
+        PART_ScrollDownButton.Background = System.Windows.Media.Brushes.Transparent;
+        Grid.SetRow(PART_ScrollDownButton, 2);
+
+        PART_Thumb = new Border
+        {
+            Background = VatSysColours.GetColour(Colours.Identities.WindowBackground),
+            Height = 20,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new BeveledBorder
+            {
+                BevelType = BevelType.Raised,
+                BorderThickness = Bevel.BorderThickness,
+                Child = new Border { Background = VatSysColours.GetColour(Colours.Identities.WindowBackground) }
+            }
+        };
+
+        PART_Track = new Grid
+        {
+            Background = System.Windows.Media.Brushes.Transparent,
+            Margin = new Thickness(0, 1, 0, 1),
+            Children = { PART_Thumb }
+        };
+        Grid.SetRow(PART_Track, 1);
+
+        var layout = new Grid
+        {
+            RowDefinitions =
+            {
+                new RowDefinition { Height = new GridLength(14) },
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) },
+                new RowDefinition { Height = new GridLength(14) }
+            },
+            Children = { PART_ScrollUpButton, PART_Track, PART_ScrollDownButton }
+        };
+
+        Content = new BeveledBorder
+        {
+            BevelType = BevelType.Sunken,
+            BorderThickness = Bevel.BorderThickness,
+            Child = new Border
+            {
+                Background = VatSysColours.GetColour(Colours.Identities.WindowButtonSelected),
+                Padding = new Thickness(1),
+                Child = layout
+            }
+        };
+
+        // Wired once, here: upstream wired them on every Loaded, so a scroll bar taken out of the
+        // tree and put back scrolled twice per click.
+        PART_ScrollUpButton.MouseLeftButtonDown += OnUpButtonClick;
+        PART_ScrollDownButton.MouseLeftButtonDown += OnDownButtonClick;
+        PART_Thumb.MouseLeftButtonDown += OnThumbMouseDown;
+        PART_Thumb.MouseLeftButtonUp += OnThumbMouseUp;
+        PART_Thumb.MouseMove += OnThumbMouseMove;
+
+        Loaded += UserControl_Loaded;
     }
+
+    // Each button is 16 x 16 with the padding and the track's margin, as in vatSys; the chevrons are
+    // 12 x 12 at its centre. (vatSys's are 13 x 13, 1 pixel right of centre.)
+    static Chevron MakeChevron(Direction direction) => new()
+    {
+        Width = 12,
+        Height = 12,
+        Direction = direction,
+        Foreground = VatSysColours.GetColour(Colours.Identities.WindowBackground),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
+    };
 
     void UserControl_Loaded(object sender, RoutedEventArgs e)
     {
-        if (PART_ScrollUpButton != null)
-            PART_ScrollUpButton.MouseLeftButtonDown += OnUpButtonClick;
-
-        if (PART_ScrollDownButton != null)
-            PART_ScrollDownButton.MouseLeftButtonDown += OnDownButtonClick;
-
-        if (PART_Thumb != null)
-        {
-            PART_Thumb.MouseLeftButtonDown += OnThumbMouseDown;
-            PART_Thumb.MouseLeftButtonUp += OnThumbMouseUp;
-            PART_Thumb.MouseMove += OnThumbMouseMove;
-        }
-
         // Force initial update
         Dispatcher.BeginInvoke(new Action(() => UpdateScrollBar()));
         UpdateScrollBar();

@@ -47,6 +47,7 @@ public sealed class SectorTree : ListBox
         // Theme.xaml's style by key: one keyed by this type would match the first build vatSys
         // loaded - see VatSysView.NoOwnTypesInXaml.
         SetResourceReference(StyleProperty, "SectorTreeStyle");
+        ScrollBarHost.Attach(this, "PART_ScrollViewer");
     }
 
     public SectorNodeCollection Nodes { get; }

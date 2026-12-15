@@ -19,11 +19,12 @@ public partial class MessageView : VatSysView
     {
         InitializeComponent();
         Message.Text = message;
+        ScrollBarHost.Fill(ScrollBarSlot, Scroller);
 
         // The scroll bar is there only when there is something to scroll, as the WinForms
         // RichTextBox's was.
         Scroller.ScrollChanged += (_, _) =>
-            ScrollBar.Visibility = Scroller.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ScrollBarSlot.Visibility = Scroller.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // Laid out left to right in the order given, so AddButton(Accept), AddButton(Reject) puts

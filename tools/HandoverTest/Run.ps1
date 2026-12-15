@@ -62,6 +62,7 @@ $scenarios = [ordered]@{
     'bad-hash'        = 'The download does not match its checksum. 9.9.8 runs, nothing is installed, and the Errors window says why.'
     'incoming-throws' = '9.9.9 throws as it starts. 9.9.8 starts nothing either, and the Errors window says to restart.'
     'offline'         = 'No OzServer. GitHub is asked instead, within the same 3 s; 9.9.8 runs.'
+    'windows'         = 'As "update", then each of 9.9.9''s windows is opened with both builds loaded. Every one opens.'
 }
 
 $exe = Join-Path $here 'bin\HandoverTest.exe'

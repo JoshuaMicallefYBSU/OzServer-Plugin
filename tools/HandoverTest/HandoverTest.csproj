@@ -27,6 +27,11 @@
         <!-- The test builds' own project, compiled separately. -->
         <Compile Remove="Build\**" />
         <Reference Include="System.Windows.Forms" />
+        <!-- The "windows" scenario opens the plugin's WPF windows. -->
+        <Reference Include="PresentationCore" />
+        <Reference Include="PresentationFramework" />
+        <Reference Include="WindowsBase" />
+        <Reference Include="System.Xaml" />
     </ItemGroup>
 
 </Project>

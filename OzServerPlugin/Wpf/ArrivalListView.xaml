@@ -43,7 +43,8 @@
                 <ScrollViewer x:Name="Scroller" Focusable="False"
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden" />
             </controls:BeveledBorder>
-            <controls:CustomScrollBar Grid.Column="1" Margin="1,0,0,0" ScrollViewer="{Binding ElementName=Scroller}" />
+            <!-- vatSys's scroll bar, filled in code like the badges. -->
+            <Border x:Name="ScrollBarSlot" Grid.Column="1" Margin="1,0,0,0" />
         </Grid>
     </Grid>
 </wpf:VatSysView>
