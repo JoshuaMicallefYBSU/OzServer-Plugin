@@ -139,7 +139,7 @@ public class PendingSectorGhosts
 
             var pending = PendingSectors();
             // Disabled: nothing is pending, so whatever is painted is handed back to vatSys.
-            if (OzServerMode.Disabled)
+            if (OzServerMode.FlightFeaturesOff)
                 pending.Clear();
 
             // The common case - nothing pending and nothing painted - returns before walking every

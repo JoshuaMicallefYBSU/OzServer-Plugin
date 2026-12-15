@@ -177,7 +177,8 @@ sealed class ArrivalListWindow : WpfForm
 }
 
 // The strips. Drawn by hand, as vatSys's SequenceLadderDX is, in the same colours, fonts and sizes.
-// As tall as all of its strips; the ScrollViewer around it shows the part that fits. A Canvas, so the
+// As tall as all of its strips, or the window where that is taller; the ScrollViewer around it
+// shows the part that fits. A Canvas, so the
 // global ops editor can sit over the strip it edits.
 sealed class ArrivalLadder : Canvas
 {
@@ -211,9 +212,6 @@ sealed class ArrivalLadder : Canvas
         _window = window;
         Background = VatSysColours.GetColour(Colours.Identities.WindowBackground);
         ClipToBounds = true;
-        Height = ContentHeight;
-        // A fixed height in a taller viewport would otherwise be centred in it.
-        VerticalAlignment = VerticalAlignment.Top;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Aliased);
     }
@@ -260,9 +258,16 @@ sealed class ArrivalLadder : Canvas
                 _pressed = current;
         }
 
-        if (Height != ContentHeight)
-            Height = ContentHeight;
+        InvalidateMeasure();
         InvalidateVisual();
+    }
+
+    // Asks for the strips' height; the ScrollViewer stretches it to at least the viewport's, so a
+    // strip can be dragged anywhere in the window, below the last one too, without being clipped.
+    protected override Size MeasureOverride(Size constraint)
+    {
+        var size = base.MeasureOverride(constraint);
+        return new Size(size.Width, ContentHeight);
     }
 
     // Every row top to bottom: the unsequenced flights, the bar (null), the sequence.

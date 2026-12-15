@@ -196,6 +196,15 @@ public class Plugin : IPlugin
         // console. Shown to nobody in vatSys.
         _tasMonitor = new TasMonitor();
 
+        // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly); said once per session,
+        // so a training session's log shows why nothing else happened.
+        Network.Connected += (_, _) =>
+        {
+            if (!OzServerMode.Disabled && OzServerMode.SectorsOnly)
+                ActionLog.Log("OzServer", $"SweatBox ({NetworkServer.Current}) - sector ownership only; flight plans, tags, coupling, ATIS and Arrival Lists are left to vatSys",
+                    new { action = "sweatbox_sectors_only", server = NetworkServer.Current });
+        };
+
         var sectorsMenuItem = new CustomToolStripMenuItem(
             CustomToolStripMenuItemWindowType.Main,
             CustomToolStripMenuItemCategory.Settings,

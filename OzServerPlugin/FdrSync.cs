@@ -120,7 +120,7 @@ public class FdrSync
 
     public void OnFdrUpdate(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (string.IsNullOrEmpty(fdr.Callsign))
@@ -614,7 +614,7 @@ public class FdrSync
     // update goes out on the next tick.
     public void PushNow(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (string.IsNullOrEmpty(fdr.Callsign))
@@ -644,7 +644,7 @@ public class FdrSync
 
     public void OnRadarTrackUpdate(RDP.RadarTrack track)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         CheckLanded(track);
@@ -1143,7 +1143,7 @@ public class FdrSync
 
     void FloatingSweep()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<FDP2.FDR> fdrs;
@@ -1201,7 +1201,7 @@ public class FdrSync
 
     void SweepAuthorityFdrs()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<FDP2.FDR> fdrs;
@@ -1236,7 +1236,7 @@ public class FdrSync
 
     void Merge(OzServerFdrUpdateDto dto)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // A landing stands on the server's record, whatever state this client's vatSys still has
@@ -1579,7 +1579,7 @@ public class FdrSync
 
     async Task FlushAsync()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // Pending updates stay queued rather than being dropped. An unsupported server (see

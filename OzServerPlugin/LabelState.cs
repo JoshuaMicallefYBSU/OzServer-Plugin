@@ -237,7 +237,7 @@ public sealed class LabelStateMirror
 
     async Task RefreshAsync()
     {
-        if (OzServerMode.Disabled || !Network.IsConnected || NetworkServer.Current == null)
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected || NetworkServer.Current == null)
             return;
         if (DateTime.UtcNow - _lastRun < MinInterval)
             return;
@@ -262,7 +262,7 @@ public sealed class LabelStateMirror
 
     void Apply(List<OzServerFdrRecordDto> records)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         var fdrs = FDP2.GetFDRs

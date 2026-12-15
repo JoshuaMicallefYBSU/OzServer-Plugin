@@ -108,7 +108,7 @@ public class FdrResumeActivation
     // pass's own retry window, so the two never overlap.
     async Task ScanAsync()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         int session;
@@ -211,7 +211,7 @@ public class FdrResumeActivation
 
     async Task BeginAsync(int session)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         try
@@ -271,7 +271,7 @@ public class FdrResumeActivation
     // One pass over what is still outstanding, on the UI thread (it changes FDR and track state).
     void Attempt()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<OzServerFdrRecordDto> wanted;

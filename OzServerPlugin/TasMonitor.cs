@@ -62,7 +62,7 @@ public sealed class TasMonitor
 
     async Task CheckAsync()
     {
-        if (OzServerMode.Disabled || !Network.IsConnected || NetworkServer.Current == null || NetworkIdentity.Current == null)
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected || NetworkServer.Current == null || NetworkIdentity.Current == null)
             return;
         if (Interlocked.Exchange(ref _running, 1) == 1)
             return;

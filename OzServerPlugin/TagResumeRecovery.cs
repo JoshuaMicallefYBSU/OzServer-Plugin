@@ -83,7 +83,7 @@ public class TagResumeRecovery
     // complete, not an addition to the previous one.
     void Begin(IReadOnlyList<string> callsigns)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         var wanted = callsigns.Where(c => !string.IsNullOrEmpty(c)).ToList();
@@ -131,7 +131,7 @@ public class TagResumeRecovery
 
     public void Retake(FdrSync.LostTag lost)
     {
-        if (OzServerMode.Disabled || string.IsNullOrEmpty(lost.Callsign))
+        if (OzServerMode.FlightFeaturesOff || string.IsNullOrEmpty(lost.Callsign))
             return;
 
         lock (_gate)
@@ -224,7 +224,7 @@ public class TagResumeRecovery
     // state, and running there also keeps two passes from overlapping.
     void Attempt()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<string> wanted;

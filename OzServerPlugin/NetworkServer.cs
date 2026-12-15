@@ -68,6 +68,38 @@ static class NetworkServer
     public const string SweatBox1 = "sb1";
     public const string SweatBox2 = "sb2";
 
+    // Connected (or last connected) to SweatBox-1 or SweatBox-2. Read on every radar and FDR update by
+    // OzServerMode.FlightFeaturesOff, so the answer is kept per ServerIP rather than worked out each
+    // time. One object, swapped whole, so a reader never pairs one address with another's answer.
+    sealed class SweatBoxAnswer
+    {
+        public SweatBoxAnswer(string ip, bool onSweatBox)
+        {
+            Ip = ip;
+            OnSweatBox = onSweatBox;
+        }
+
+        public string Ip { get; }
+        public bool OnSweatBox { get; }
+    }
+    static volatile SweatBoxAnswer? _sweatBox;
+
+    public static bool OnSweatBox
+    {
+        get
+        {
+            if (Network.IsOfficialServer)
+                return false;
+            var ip = Network.ServerIP ?? "";
+            var known = _sweatBox;
+            if (known != null && string.Equals(known.Ip, ip, StringComparison.OrdinalIgnoreCase))
+                return known.OnSweatBox;
+            var answer = new SweatBoxAnswer(ip, Current is SweatBox1 or SweatBox2);
+            _sweatBox = answer;
+            return answer.OnSweatBox;
+        }
+    }
+
     // The last unrecognised ServerIP logged. Current is read by every API request, so each address
     // is logged once rather than on every read.
     static string? _lastLoggedUnrecognised;

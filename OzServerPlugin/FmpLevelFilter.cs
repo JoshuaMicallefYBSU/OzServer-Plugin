@@ -54,7 +54,7 @@ public class FmpLevelFilter
     {
         try
         {
-            if (IsFmp() && !OzServerMode.Disabled)
+            if (IsFmp() && !OzServerMode.FlightFeaturesOff)
                 Apply();
             else
                 Restore();

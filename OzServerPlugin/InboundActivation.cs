@@ -15,8 +15,8 @@ namespace OzServerPlugin;
 //  - its flight plan is pre-active here, nobody tracks it, and it is IFR (flight rules I). VFR
 //    flight plans are never activated: they are activated when they call for a clearance;
 //  - its pilot is online and its radar return is airborne (50 kt or more);
-//  - it is not inside a sector an OzServer controller holds. A flight that departs inside
-//    someone's airspace is activated by that controller when the pilot calls, as before;
+//  - it is not inside a sector an OzServer controller holds, nor below one. A flight that departs
+//    inside or under someone's airspace is activated by that controller when the pilot calls;
 //  - its route from where it is now enters a held sector, or passes within RouteMarginNm of one;
 //  - it is within TriggerNm of that sector.
 //
@@ -137,7 +137,7 @@ public class InboundActivation
 
     void ScanOnce()
     {
-        if (OzServerMode.Disabled || !Network.IsConnected || NetworkIdentity.IsObserver
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected || NetworkIdentity.IsObserver
             || NetworkServer.Current == null || !_tracker.HasBaseline
             || ServerFdrSnapshot.Age > SnapshotUsableFor)
             return;
@@ -182,9 +182,11 @@ public class InboundActivation
                 continue;
 
             // Inside a held sector: that controller's to activate when the pilot calls. Laterally
-            // inside with no Mode C counts as inside (IsInSector ignores levels at -1).
+            // inside with no Mode C counts as inside (IsInSector ignores levels at -1), and so does
+            // below it: a flight climbing out of an aerodrome under the sector, as BMBR164 out of
+            // YSDU under BKE on 15 Dec, was activated as inbound and flashed at its own controller.
             var level = track.CorrectedAltitude;
-            if (held.Any(h => h.Sector.IsInSector(position, level)))
+            if (held.Any(h => InsideOrBelow(h.Sector, position, level)))
                 continue;
 
             var near = held.Where(h => SectorLocator.DistanceNm(h.Sector, position) <= TriggerNm).ToList();
@@ -225,6 +227,27 @@ public class InboundActivation
 
         if (due.Count > 0)
             RunOnUiThread(() => Activate(due, session));
+    }
+
+    // In the sector at this level, or laterally inside it and below it: some level above the aircraft's
+    // is in it. Probed through IsInSector, which takes feet, so the sector's own level fields (whose
+    // units vatSys does not document) are never read. Above the sector is not inside: a flight
+    // overflying a held sector is still inbound to the next.
+    const int ProbeStepFt = 500;
+    const int ProbeCeilingFt = 60000;
+
+    static bool InsideOrBelow(SectorsVolumes.Sector sector, Coordinate position, int level)
+    {
+        if (sector.IsInSector(position, level))
+            return true;
+        if (level < 0 || !sector.IsInSector(position, -1))
+            return false;
+        for (var probe = level + ProbeStepFt; probe <= ProbeCeilingFt; probe += ProbeStepFt)
+        {
+            if (sector.IsInSector(position, probe))
+                return true;
+        }
+        return false;
     }
 
     // Pre-active, untracked and IFR. Rechecked on the UI thread before activating.
@@ -347,7 +370,7 @@ public class InboundActivation
     // code from vatSys and no CFL, and leaves coupling to CoupleAssist.
     void Activate(List<(FDP2.FDR Fdr, string Sector, bool TakeOver)> due, int session)
     {
-        if (OzServerMode.Disabled || !Network.IsConnected)
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected)
             return;
 
         foreach (var (fdr, sector, takeOver) in due)

@@ -898,11 +898,23 @@ public class OzServerApiClient
     public Task PublishAtisAsync(OzServerAtisPublishDto atis) =>
         PutAsync($"/vatsim/atis/{Uri.EscapeDataString(atis.Icao)}", atis);
 
+    // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly). Every flight feature checks
+    // that itself; this is the backstop, so a path one of them missed still sends nothing about
+    // flights, ATIS, Arrival Lists or TAS from a training session.
+    static readonly string[] FlightPaths = { "/fdr", "/arrivals", "/tas", "/atis", "/vatsim/atis" };
+
+    static void RefuseFlightPathOnSweatBox(string path)
+    {
+        if (OzServerMode.SectorsOnly && FlightPaths.Any(p => path.StartsWith(p, StringComparison.Ordinal)))
+            throw new OzServerApiException("Not used on a SweatBox - only sector ownership runs there.");
+    }
+
     // query is further parameters, already encoded ("view=state"); the log names the path alone.
     async Task<T> GetAsync<T>(string path, Func<T> empty, TimeSpan? timeout = null, string? query = null)
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var (cid, callsign, server) = GetCredentials();
         var url = $"{OzServerSettings.BaseUrl}/api/v1{path}?controller_cid={cid}&controller_callsign={Uri.EscapeDataString(callsign)}&server={Uri.EscapeDataString(server)}";
@@ -988,6 +1000,7 @@ public class OzServerApiClient
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var (cid, callsign, server) = GetCredentials();
         var json = requestBody != null ? JObject.FromObject(requestBody, BodySerializer) : new JObject();
@@ -1033,6 +1046,7 @@ public class OzServerApiClient
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var payload = JObject.FromObject(requestBody, BodySerializer).ToString(Formatting.None);
 

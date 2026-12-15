@@ -19,6 +19,16 @@ public static class OzServerMode
 
     public static bool Disabled => _disabled;
 
+    // On a SweatBox only sector ownership runs: claiming, requesting and handing over sectors, the
+    // Sectors window, VSCS and the scope's sector display. Everything else the plugin does to
+    // flights - FDR sync, tag handoffs with sectors, tag recovery, coupling, auto-activation, label
+    // mirroring, ATIS, Arrival Lists, TAS checks and the FMP filter - is left to plain vatSys, so a
+    // training session is not shaped by automation it is meant to practise without.
+    public static bool SectorsOnly => NetworkServer.OnSweatBox;
+
+    // What every feature other than sector ownership checks: off when disabled, or on a SweatBox.
+    public static bool FlightFeaturesOff => _disabled || NetworkServer.OnSweatBox;
+
     public const string DisabledMessage = "OzServer is disabled for this session.";
 
     // Raised once, on the UI thread of whoever disabled it, after Disabled has turned true.

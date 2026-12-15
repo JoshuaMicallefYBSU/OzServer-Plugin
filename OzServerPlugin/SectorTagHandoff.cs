@@ -194,7 +194,7 @@ public class SectorTagHandoff
     // is put back. PendingSectorGhosts reasserts its preview state for the same reason.
     void ReassertConfirmations()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<KeyValuePair<string, PendingConfirmation>> toCheck;
@@ -281,7 +281,7 @@ public class SectorTagHandoff
     // for tags at risk.
     void ProtectTagsFromArrivals()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         try
@@ -359,7 +359,7 @@ public class SectorTagHandoff
 
     void OnOwnershipChanged(SectorOwnershipDiff diff)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // One handoff per aircraft for the whole change, however many of the lost sectors it is in:
@@ -439,7 +439,7 @@ public class SectorTagHandoff
     // (OzServerOwnershipTracker.DropUnownedCoveredFromMmi).
     void KeepTagsOffLostSectors(List<SectorTransfer> lost)
     {
-        if (OzServerMode.Disabled || lost.Count == 0)
+        if (OzServerMode.FlightFeaturesOff || lost.Count == 0)
             return;
 
         // Nothing to point them at: the login sector is not in MMI.SectorsControlled (around a
@@ -537,7 +537,7 @@ public class SectorTagHandoff
     // ownership change (see OnOwnershipChanged); they are never handed a second time.
     void GiveAway(SectorTransfer transfer, HashSet<string> handedOver)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // Released to nobody: there is no one to hand the aircraft to, and they are left as they
@@ -687,7 +687,7 @@ public class SectorTagHandoff
     // OnFdrUpdate: the wait is for the new owner to appear online, which no FDR update signals.
     void RetryDeferredHandoffs()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<KeyValuePair<string, DeferredHandoff>> toCheck;
@@ -789,7 +789,7 @@ public class SectorTagHandoff
     // The taking side. Accepts an incoming handoff silently when it belongs to a transfer.
     void TryAcceptTransfer(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (string.IsNullOrEmpty(fdr.Callsign))
@@ -950,7 +950,7 @@ public class SectorTagHandoff
 
     void RequestOwnershipCatchUp()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         lock (_lock)
@@ -967,7 +967,7 @@ public class SectorTagHandoff
     // The accept itself, separate so TryAcceptTransfer's in-flight guard can wrap it.
     void AcceptTransfer(FDP2.FDR fdr, PendingTransfer match, string? from)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // Resolved against what this session holds now rather than assuming the transferred

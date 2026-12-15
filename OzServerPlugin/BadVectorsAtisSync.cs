@@ -48,7 +48,7 @@ public class BadVectorsAtisSync
 
     void Rescan()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         try
@@ -105,7 +105,7 @@ public class BadVectorsAtisSync
 
     async Task PushAsync(object? control, bool quiet = false)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // NetworkServer.Current: see AtisSync.PushAsync.

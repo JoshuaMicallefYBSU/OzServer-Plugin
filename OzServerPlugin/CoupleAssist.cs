@@ -42,7 +42,7 @@ public class CoupleAssist
 
     public void OnRadarTrackUpdate(RDP.RadarTrack track)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (!Network.IsConnected || track.CoupledFDR != null || track.GroundSpeed < MinGroundSpeed)
@@ -78,7 +78,7 @@ public class CoupleAssist
 
     static void TryCouple(RDP.RadarTrack track, string callsign)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (track.CoupledFDR != null)
@@ -215,7 +215,7 @@ public class CoupleAssist
 
     public void OnFdrUpdate(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled || !Network.IsConnected || string.IsNullOrEmpty(fdr.Callsign))
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected || string.IsNullOrEmpty(fdr.Callsign))
             return;
 
         lock (_activationHandled)
@@ -240,7 +240,7 @@ public class CoupleAssist
 
     static void CoupleAfterActivation(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled || !fdr.ESTed || fdr.CoupledTrack != null || fdr.InhibitAutoCouple
+        if (OzServerMode.FlightFeaturesOff || !fdr.ESTed || fdr.CoupledTrack != null || fdr.InhibitAutoCouple
             || fdr.State == FDP2.FDR.FDRStates.STATE_FINISHED)
             return;
 
