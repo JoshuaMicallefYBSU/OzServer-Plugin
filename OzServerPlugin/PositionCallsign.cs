@@ -59,6 +59,24 @@ static class PositionCallsign
             ?.Callsign ?? callsign;
     }
 
+    // Whether `callsign` is an instructor's connection (SY_I_APP), whatever the rating. An instructor
+    // sits alongside the controller working the position - usually the trainee logged on as SY_APP,
+    // often without the plugin - and talks on that frequency when they need to. They hold nothing
+    // by position: nothing is granted or claimed for them on logging on, transmitting on a line
+    // takes nothing, and they are not counted as staffing the position. They can still take or
+    // request sectors deliberately, from the Sectors window. (SY_APP and SY_I_APP online together,
+    // 18 Dec 2026: SY_I_APP took the whole SY_APP group, and SY_APP vanished from the console.)
+    public static bool IsInstructor(string? callsign)
+    {
+        if (string.IsNullOrEmpty(callsign))
+            return false;
+        var match = Qualified.Match(callsign!);
+        return match.Success && match.Groups["mid"].Value.Length > 0;
+    }
+
+    // Whether this session is an instructor's connection - see IsInstructor.
+    public static bool OwnIsInstructor => IsInstructor(Network.Callsign);
+
     // Whether two callsigns stand for the same position.
     public static bool Same(string? a, string? b) =>
         string.Equals(Resolve(a), Resolve(b), StringComparison.OrdinalIgnoreCase);

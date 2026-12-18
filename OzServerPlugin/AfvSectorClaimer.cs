@@ -169,6 +169,18 @@ public class AfvSectorClaimer
             return;
         }
 
+        // An instructor is granted nothing on logging on (PositionCallsign.IsInstructor). Settled
+        // straight away rather than retried until Init gives up, so what they take from the Sectors
+        // window syncs at once.
+        if (PositionCallsign.OwnIsInstructor)
+        {
+            ActionLog.Log("Primary", $"{Network.Callsign} is an instructor's connection - no sectors granted on logon; take or request them from the Sectors window",
+                new { action = "instructor_no_logon_grant", own_callsign = Network.Callsign });
+            StopInitRetries();
+            _tracker.LogonGrantSettled();
+            return;
+        }
+
         // Settled on success (after MMI.SetControlledSectors, so the claim starts from the grant)
         // and on giving up, so a session Init cannot grant anything to still syncs what the
         // controller sets by hand - see OzServerOwnershipTracker._awaitingLogonGrant.
@@ -572,6 +584,17 @@ public class AfvSectorClaimer
         var frequencySector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == frequency.Name);
         if (frequencySector == null)
             return;
+
+        // An instructor transmits on the trainee's frequency to talk, not to take the airspace
+        // (PositionCallsign.IsInstructor): nothing is claimed or asked for, and the line is left on
+        // Transmit. A sector they already hold - taken or requested from the Sectors window - is
+        // handled below like anyone's.
+        if (frequency.Transmit && !_tracker.IsMine(frequencySector) && PositionCallsign.OwnIsInstructor)
+        {
+            ActionLog.Log("Primary", $"Transmit on {frequencySector.Name} - not taken, {myCallsign} is an instructor's connection",
+                new { action = "instructor_transmit_not_claimed", sector = frequencySector.Name, own_callsign = myCallsign });
+            return;
+        }
 
         // HF from a VHF position, or the other way: neither taken nor asked for, and the line goes back
         // to Receive - see RadioRule. Checked before the request prompt below.

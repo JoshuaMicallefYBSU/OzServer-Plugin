@@ -1883,6 +1883,10 @@ public class OzServerOwnershipTracker
     // the one just released.
     async Task ReclaimOwnPositionAfterReleaseAsync(SectorsVolumes.Sector released)
     {
+        // An instructor has no position of their own to take back (PositionCallsign.IsInstructor).
+        if (PositionCallsign.OwnIsInstructor)
+            return;
+
         var ownSector = PositionCallsign.SectorOf(Network.Me?.Callsign);
         if (ownSector == null || ownSector.Equals(released))
             return;

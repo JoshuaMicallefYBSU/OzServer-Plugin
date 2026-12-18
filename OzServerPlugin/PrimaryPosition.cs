@@ -94,7 +94,8 @@ public static class PrimaryPosition
 
     static List<SectorsVolumes.Sector> ComputeDefaultSectorsFor(string? callsign)
     {
-        if (string.IsNullOrEmpty(callsign))
+        // An instructor holds nothing by position - see PositionCallsign.IsInstructor.
+        if (string.IsNullOrEmpty(callsign) || PositionCallsign.IsInstructor(callsign))
             return new List<SectorsVolumes.Sector>();
 
         // ML__APP and an instructor's ML_I_APP are ML_APP's - see PositionCallsign.
@@ -110,13 +111,16 @@ public static class PrimaryPosition
         if (group == null)
             return new List<SectorsVolumes.Sector> { own };
 
-        var online = OnlineRealAtcs();
+        // Instructors do not staff the position they sit on (PositionCallsign.IsInstructor): with
+        // only SY_I_APP online, SY_APP's group is still the enroute controller's top-down cover.
+        var online = OnlineRealAtcs().Where(atc => !PositionCallsign.IsInstructor(atc.Callsign)).ToList();
 
         // This session is online too, but vatSys's list holds only the other controllers. Working
         // out somebody else's position without it gave them the member this controller is logged
         // on as: from ML_APP's own client Benalla's position still held MAE, so a reconnecting
         // ML_APP left every tag in MAE alone as "Benalla's" (TagResumeRecovery).
-        var me = PositionCallsign.Resolve(OwnControllerCallsign(callsign));
+        var ownController = OwnControllerCallsign(callsign);
+        var me = PositionCallsign.IsInstructor(ownController) ? null : PositionCallsign.Resolve(ownController);
 
         return group
             // Someone else logged on directly as a member keeps it. A member sharing the callsign
