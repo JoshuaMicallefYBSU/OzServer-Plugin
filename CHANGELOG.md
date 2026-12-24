@@ -4,6 +4,21 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.4.1] - 2026-12-24
+
+### Changed
+
+- **Departures go to the frequency on their OzStrips strip.** When a departure frequency is set on
+  the flight's strip, that is the one OzServer hands the departure to - so a frequency changed on the
+  strip by hand is followed. With none set (no OzStrips window open, say, when APP is working alone),
+  the aerodrome's autofill rules choose it, as in 0.4.0. If nobody holds the strip's frequency, the
+  flight is left to vatSys.
+- **Only departures that get airborne are handed off.** A departure time entered by hand while the
+  aircraft is still on the ground is left to vatSys, as it always was; the handoff waits for the
+  aircraft to be seen airborne.
+- **Nothing changes without OzStrips.** With OzStrips not installed, or no autofill file for the
+  aerodrome, departures are left to vatSys's own behaviour.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
