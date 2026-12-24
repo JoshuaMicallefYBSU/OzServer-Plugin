@@ -1,18 +1,18 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using vatsys;
 
 namespace OzServerPlugin;
 
-// Hands a departure to the controller on its departure frequency as it gets airborne (issue #17).
+// Hands a departure to the controller who works it as it gets airborne (issue #17).
 //
-// The frequency is the one on the flight's OzStrips strip when one is set there (OzStripsBridge) -
-// the controller's own choice, so only that one is tried. With none set - no OzStrips window open,
-// as for APP working alone - it is the one OzStrips would autofill: the first, in the order the
-// aerodrome's autofill file lists them for this flight (DepartureRules), that somebody holds -
+// Which controller is DepartureReceiver's: whoever holds its departure frequency, or, with only
+// enroute online, whoever owns the TMA above the aerodrome. The frequency is the one on the
+// flight's OzStrips strip when one is set there (OzStripsBridge). With none set - no OzStrips window
+// open, as for APP working alone - it is those OzStrips would autofill from, in the order the
+// aerodrome's autofill file lists them for this flight (DepartureRules). "Holds" is -
 //
 //   - a sector with that frequency held on OzServer: its owner, whoever is extended into it;
 //   - otherwise a controller on the network with that frequency primed (OzStrips' own test), for
@@ -26,8 +26,8 @@ namespace OzServerPlugin;
 // once per departure, and only as it gets airborne: a departure time entered by hand while the
 // aircraft is still on the ground is vatSys's to handle as always. Nothing happens, and vatSys
 // behaves as it always has, when OzStrips is not installed, the aerodrome has no autofill file,
-// the frequency is not held, it is this controller's own, the flight is already being handed to
-// somebody, or the receiving controller is not yet visible on the network
+// neither the frequency nor the TMA is held, it is this controller's own, the flight is already being
+// handed to somebody, or the receiving controller is not yet visible on the network
 // (MMI.HandoffJurisdiction would drop the tag to nobody instead - see SectorTagHandoff).
 //
 // Decided on vatSys's UI thread, where OzStrips keeps its strips and vatSys's handoff menu runs.
@@ -109,116 +109,104 @@ public sealed class DepartureHandoff
         if (!fdr.IsTrackedByMe)
             return;
 
-        // Being handed to somebody already, by hand or by vatSys: that handoff stands.
-        if (fdr.HandoffSector != null
-            || fdr.State is FDP2.FDR.FDRStates.STATE_HANDOVER or FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST)
-            return;
-
         // The strip's own frequency when the controller (or OzStrips) has set one; the autofill
         // rules otherwise.
         var onStrip = OzStripsBridge.DepartureFrequency(fdr);
         var source = onStrip != null ? "strip" : "rules";
-        IReadOnlyList<string> frequencies = onStrip != null ? new[] { onStrip } : DepartureRules.DepartureFrequencies(fdr);
+        var rules = DepartureRules.DepartureFrequencies(fdr);
+        IReadOnlyList<string> frequencies = onStrip != null ? new[] { onStrip } : rules;
+
+        // Being handed to somebody already, by hand or by vatSys: that handoff stands.
+        if (fdr.HandoffSector != null
+            || fdr.State is FDP2.FDR.FDRStates.STATE_HANDOVER or FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST)
+        {
+            Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - already being handed to {fdr.HandoffSector?.Name ?? "somebody"}, left as it is",
+                "departure_handoff_already_in_handover", frequencies, null, source);
+            return;
+        }
+
         if (frequencies.Count == 0)
         {
             Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - no departure frequency on its strip or in its autofill rules, left to vatSys",
-                "departure_handoff_no_rule", frequencies, null, null, source);
+                "departure_handoff_no_rule", frequencies, null, source);
             return;
         }
 
-        foreach (var frequency in frequencies)
+        var aerodrome = Airspace2.GetAirport(fdr.DepAirport)?.LatLong;
+        var choice = DepartureReceiver.Choose(aerodrome, frequencies, rules, s => _tracker.OwnerOf(s)?.Callsign,
+            (khz, sectors) => PrimedBy(khz, sectors, aerodrome));
+        if (choice == null)
         {
-            if (Kilohertz(frequency) is not { } khz)
-                continue;
-
-            var holder = Holder(khz);
-            if (holder == null)
-                continue;
-
-            if (holder.Value.Mine)
-            {
-                Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - departure frequency {frequency} is this controller's own, kept",
-                    "departure_handoff_own_frequency", frequencies, frequency, null, source);
-                return;
-            }
-
-            var callsign = holder.Value.Callsign;
-            var toSector = PositionCallsign.SectorOf(callsign);
-            if (toSector == null || !IsOnline(toSector))
-            {
-                Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - {frequency} is {callsign}'s, but they are not visible on the network yet; left to vatSys",
-                    "departure_handoff_target_not_online", frequencies, frequency, callsign, source);
-                return;
-            }
-
-            // The label as it stands, before the handoff - see SectorTagHandoff.GiveAway.
-            _fdrSync.PushNow(fdr);
-            MMI.HandoffJurisdiction(fdr, toSector);
-            Log(fdr, $"Handed {fdr.Callsign} to {callsign} ({toSector.Name}) on departure from {fdr.DepAirport} - departure frequency {frequency}, from its {(source == "strip" ? "OzStrips strip" : "autofill rules")}",
-                "departure_handoff", frequencies, frequency, callsign, source);
+            Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - nobody holds {string.Join(", ", frequencies)} or the TMA above it, left to vatSys",
+                "departure_handoff_none_online", frequencies, null, source);
             return;
         }
 
-        Log(fdr, onStrip != null
-                ? $"{fdr.Callsign} departed {fdr.DepAirport} - nobody holds {onStrip}, the frequency on its strip; left to vatSys"
-                : $"{fdr.Callsign} departed {fdr.DepAirport} - none of its departure frequencies ({string.Join(", ", frequencies)}) is held, left to vatSys",
-            "departure_handoff_none_online", frequencies, null, null, source);
-    }
+        var why = choice.Frequency != null
+            ? $"departure frequency {choice.Frequency}, from its {(source == "strip" ? "OzStrips strip" : "autofill rules")}"
+            : $"they own the TMA above it ({choice.Sector})";
 
-    // Who holds the frequency: an OzServer sector owner first, then a controller with it primed.
-    (bool Mine, string Callsign)? Holder(int khz)
-    {
-        var sectors = SectorsVolumes.Sectors.Where(s => !s.IsDummy && SectorKilohertz(s.Frequency) == khz).ToList();
-        foreach (var sector in sectors)
+        if (string.Equals(choice.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase))
         {
-            if (_tracker.IsMine(sector))
-                return (true, Network.Callsign ?? "");
-            if (_tracker.ControlledByOthers.TryGetValue(sector.Name, out var owner) && !string.IsNullOrEmpty(owner.Callsign))
-                return (false, owner.Callsign);
+            Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - kept, it is this controller's own: "
+                     + (choice.Frequency != null ? why : $"the TMA above it ({choice.Sector})"),
+                "departure_handoff_own", frequencies, choice, source);
+            return;
         }
 
-        var me = Network.Me;
-        if (me?.Frequencies?.Any(f => 100000 + f == khz) == true)
-            return (true, me.Callsign);
+        var toSector = PositionCallsign.SectorOf(choice.Callsign);
+        if (toSector == null || !IsOnline(toSector))
+        {
+            Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - {choice.Callsign}'s ({why}), but they are not visible on the network; left to vatSys",
+                "departure_handoff_target_not_online", frequencies, choice, source);
+            return;
+        }
 
-        var atc = (Network.GetOnlineATCs ?? new List<NetworkATC>())
-            .FirstOrDefault(a => a.IsRealATC
-                                 && !string.IsNullOrEmpty(a.Callsign)
-                                 && !a.Callsign.EndsWith("_ATIS", StringComparison.OrdinalIgnoreCase)
-                                 && a.Frequencies?.Any(f => 100000 + f == khz) == true);
-        return atc == null ? null : (false, atc.Callsign);
+        // The label as it stands, before the handoff - see SectorTagHandoff.GiveAway.
+        _fdrSync.PushNow(fdr);
+        MMI.HandoffJurisdiction(fdr, toSector);
+        Log(fdr, $"Handed {fdr.Callsign} to {choice.Callsign} ({toSector.Name}) on departure from {fdr.DepAirport} - {why}",
+            "departure_handoff", frequencies, choice, source);
     }
 
-    // "123.0" as 123000.
-    static int? Kilohertz(string frequency) =>
-        decimal.TryParse(frequency, NumberStyles.Float, CultureInfo.InvariantCulture, out var mhz) && mhz is > 100 and < 1000
-            ? (int)Math.Round(mhz * 1000)
-            : null;
-
-    // A sector's frequency in kHz, whichever unit vatSys holds it in: hertz (124000000), kilohertz,
-    // or the FSD form (24000, megahertz less 100, in kilohertz).
-    static int SectorKilohertz(uint frequency) => frequency switch
+    // The controller with the frequency primed for one of these sectors, for one OzServer has no
+    // owner for: this session first, then the nearest to the aerodrome.
+    static string? PrimedBy(int khz, IReadOnlyList<SectorsVolumes.Sector> sectors, Coordinate? aerodrome)
     {
-        > 10_000_000 => (int)Math.Round(frequency / 1000.0),
-        > 100_000 => (int)frequency,
-        _ => 100000 + (int)frequency
-    };
+        bool Primed(NetworkATC atc) =>
+            atc.Frequencies?.Any(f => 100000 + f == khz) == true && DepartureReceiver.PrimedFor(khz, sectors, atc.Position);
+
+        if (Network.Me is { } me && Primed(me))
+            return Network.Callsign;
+
+        return (Network.GetOnlineATCs ?? new List<NetworkATC>())
+            .Where(a => a.IsRealATC
+                        && !string.IsNullOrEmpty(a.Callsign)
+                        && !a.Callsign.EndsWith("_ATIS", StringComparison.OrdinalIgnoreCase)
+                        && Primed(a))
+            .OrderBy(a => aerodrome == null || a.Position == null ? double.MaxValue : Conversions.CalculateDistance(aerodrome, a.Position))
+            .FirstOrDefault()?.Callsign;
+    }
 
     static bool IsOnline(SectorsVolumes.Sector sector) =>
         (Network.GetOnlineATCs ?? new List<NetworkATC>())
             .Any(atc => string.Equals(atc.Callsign, sector.Callsign, StringComparison.Ordinal));
 
-    static void Log(FDP2.FDR fdr, string message, string action, IReadOnlyList<string> frequencies, string? frequency, string? toCallsign, string source) =>
+    void Log(FDP2.FDR fdr, string message, string action, IReadOnlyList<string> frequencies, DepartureReceiver.Choice? choice, string source) =>
         ActionLog.Log("DepHandoff", message, new
         {
             action,
             source,
+            step = choice?.Step,
             fdr_callsign = fdr.Callsign,
             dep_airport = fdr.DepAirport,
             runway = fdr.DepartureRunway?.Name,
             sid = fdr.SID?.Name,
             frequencies = frequencies.ToArray(),
-            frequency,
-            to_callsign = toCallsign
+            frequency = choice?.Frequency,
+            sector = choice?.Sector,
+            to_callsign = choice?.Callsign,
+            tma_owners = DepartureReceiver.TmaAbove(Airspace2.GetAirport(fdr.DepAirport)?.LatLong, frequencies)
+                .Select(s => $"{s.Name}={_tracker.OwnerOf(s)?.Callsign ?? "-"}").ToArray()
         });
 }

@@ -4,6 +4,23 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.4.2] - 2026-12-25
+
+### Fixed
+
+- **With only enroute online, departures go to whoever owns the TMA.** When an enroute controller
+  owns the TMA above the aerodrome on OzServer, its departures are handed to them, whichever enroute
+  frequency is on the strip. OzStrips fills the strip with the first enroute frequency online, which
+  could be somebody else's: with GUN owning Sydney's TMA and BIK online too, the departure went to
+  BIK. An enroute frequency typed on the strip by hand gives way too, as the two can't be told
+  apart. A TMA frequency on the strip is still followed, and so is any frequency on it when an
+  approach controller owns the TMA.
+- **A departure frequency nobody holds no longer stops the handoff.** The departure goes to whoever
+  owns the TMA above the aerodrome. If nobody does, it is left to vatSys as before.
+- **Frequencies used in two places are matched to the right one.** Some are shared around the
+  country - 123.0 is both Sydney Departures and Burnett - and a departure could go to the controller
+  of the wrong one. The sector nearest the aerodrome is now the one meant.
+
 ## [0.4.1] - 2026-12-24
 
 ### Changed
