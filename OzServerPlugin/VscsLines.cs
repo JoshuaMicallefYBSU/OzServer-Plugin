@@ -98,6 +98,13 @@ static class VscsLines
     // AfvSectorClaimer.
     public static Func<string, bool>? AwaitingRestore { private get; set; }
 
+    // Whether a line, by name, has to stay off Transmit until the logon position's line is on, so
+    // that one is the primary frequency. Set by AfvSectorClaimer (WaitsForOwnLine).
+    public static Func<string, bool>? WaitsForPrimary { private get; set; }
+
+    // Switches on whatever pending line may go on now. On vatSys's UI thread.
+    public static void ApplyPendingNow() => UiThread.Guard(ApplyPending)();
+
     public static bool IsRemoving(VSCSFrequency line) => ReferenceEquals(_removingLine, line);
 
     // AFV.Connected is raised from AFV's own thread; the panel is vatSys's UI.
@@ -213,7 +220,7 @@ static class VscsLines
         var ownTma = own.EndsWith("_APP", StringComparison.OrdinalIgnoreCase) || own.EndsWith("_DEP", StringComparison.OrdinalIgnoreCase);
 
         return (ownEnroute && PrimaryPosition.IsTmaSector(sector))
-               || (ownTma && ExtensionLimit.IsEnroute(sector));
+               || (ownTma && PrimaryPosition.IsEnrouteSector(sector));
     }
 
     // The lines of sub-sectors this controller now works through their primary's line (issue #11):
@@ -539,6 +546,12 @@ static class VscsLines
             }
 
             if (!Network.ValidATC)
+                continue;
+
+            // After a reconnect, the logon position's line comes on first and is the primary
+            // frequency - see AfvSectorClaimer.OwnLineFirstWait. Kept pending; the restore's next
+            // pass runs this again.
+            if (WaitsForPrimary?.Invoke(station) == true)
                 continue;
 
             lock (_pending)

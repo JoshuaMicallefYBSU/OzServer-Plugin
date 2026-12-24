@@ -45,6 +45,7 @@ public class Plugin : IPlugin
     readonly CoupleAssist _coupleAssist = new();
     // Moves aircraft with their sector when one changes hands on OzServer.
     readonly SectorTagHandoff _sectorTagHandoff;
+    readonly DepartureHandoff _departureHandoff;
     // Previews which aircraft a staged or pending sector request would bring with it.
     readonly PendingSectorGhosts _pendingSectorGhosts;
     readonly AtisSync _atisSync;
@@ -144,7 +145,6 @@ public class Plugin : IPlugin
         VscsLines.Initialise(_ownershipTracker);
         // VatpacPlugin's own sector handling is switched off, wherever it is in the load order.
         VatpacSectors.Initialise();
-        ExtensionLimit.Initialise();
         // After the tracker: its connect-time grant keeps the tracker's RecentlyResumed sectors.
         _afvSectorClaimer = new AfvSectorClaimer(_ownershipTracker);
         // A request sent from a VSCS transmit press opens the Sectors window on it.
@@ -166,6 +166,7 @@ public class Plugin : IPlugin
         _labelStateMirror = new LabelStateMirror();
         // After the tracker, whose OwnershipChanged tells it a sector moved.
         _sectorTagHandoff = new SectorTagHandoff(_ownershipTracker, _fdrSync);
+        _departureHandoff = new DepartureHandoff(_ownershipTracker, _fdrSync);
         // After the tracker, whose own open requests it reads alongside the window's staged set.
         _pendingSectorGhosts = new PendingSectorGhosts(_ownershipTracker);
         _atisSync = new AtisSync();
@@ -706,6 +707,8 @@ public class Plugin : IPlugin
         // After TagHandoff, so an accepted incoming strip is published as this controller's
         // jurisdiction rather than in the handover state vatSys delivered.
         Isolate("FdrSync", () => _fdrSync.OnFdrUpdate(updated));
+        // A departure just airborne goes to the controller on its departure frequency (issue #17).
+        Isolate("DepHandoff", () => _departureHandoff.OnFdrUpdate(updated));
         // A flight plan just activated by hand is coupled to its radar return if vatSys will not.
         Isolate("Couple", () => _coupleAssist.OnFdrUpdate(updated));
         // A finished flight comes off the Arrival Lists straight away.

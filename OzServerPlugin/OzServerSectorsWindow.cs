@@ -1988,18 +1988,6 @@ public class OzServerSectorsWindow : WpfForm
             return;
         }
 
-        // One enroute position more than this controller may work (issue #11), counting what is on
-        // the Owned list and what is staged to be requested: not staged at all.
-        if (owned
-            && !_sectorsSelected.Any(s => !s.IsDummy && s.Name == sector.Name)
-            && !ExtensionLimit.Allows(sector, _sectorsSelected.Concat(_stagedRequests)))
-        {
-            ExtensionLimit.ReportFull(sector);
-            _availSectorsView.SelectedNode = null;
-            UpdateArrowButton();
-            return;
-        }
-
         // Held for a controller whose connection dropped, or by one without the plugin: nobody can
         // answer a request, so the controller is asked whether to take it instead
         // (ConfirmTakeDroppedAsync). Yes stages it as an ordinary claim, which Apply sends with

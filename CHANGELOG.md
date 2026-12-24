@@ -4,6 +4,33 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Added
+
+- **Departures are handed to the controller on their departure frequency as they get airborne.**
+  OzServer works out each departure's frequency from the aerodrome's OzStrips autofill file - the
+  same frequency OzStrips puts on the strip, from its runway, SID, route and radial - and hands the
+  tag to whoever holds that frequency the moment the flight departs: the controller who owns that
+  sector on OzServer, including one extended into it, or a controller on the network with it primed.
+  Only for a flight you are tracking, and only once. Nothing changes - vatSys behaves as it always
+  has - at an aerodrome with no autofill file, when none of the listed frequencies is held, when the
+  frequency is your own, or when you have already handed the flight to somebody.
+
+### Changed
+
+- **No more limit on ENR extensions.** You can extend into as many enroute positions as you need:
+  OzServer no longer stops you at four or six extensions, no longer shows the "Maximum sectors
+  reached" message, and no longer looks up your VATSIM hours.
+
+### Fixed
+
+- **Your own frequency is your primary again after a reconnect.** When you reconnected while
+  extended, your extensions' frequencies could come back on Transmit before your own, and the first
+  one back became your primary - so pilots in vPilot and the network's maps showed an extension's
+  frequency (ARL instead of GUN, say), and the maps showed your extensions wrongly too. Your own
+  position's frequency now goes back on Transmit first, and the others follow it.
+
 ## [0.3.9] - 2026-12-15
 
 ### Fixed

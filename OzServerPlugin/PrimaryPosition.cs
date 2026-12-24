@@ -420,6 +420,11 @@ public static class PrimaryPosition
         && (callsign.EndsWith("_APP", StringComparison.OrdinalIgnoreCase)
             || callsign.EndsWith("_DEP", StringComparison.OrdinalIgnoreCase));
 
+    public static bool IsEnrouteSector(SectorsVolumes.Sector? sector) =>
+        sector?.Callsign is { Length: > 0 } callsign
+        && (callsign.EndsWith("_CTR", StringComparison.OrdinalIgnoreCase)
+            || callsign.EndsWith("_FSS", StringComparison.OrdinalIgnoreCase));
+
     // A callsign of the form vatSys's IsRealATC accepts as a controller position.
     public static bool IsControllerCallsign(string? callsign) =>
         !string.IsNullOrEmpty(callsign) && ControllerCallsign.IsMatch(callsign);

@@ -68,6 +68,16 @@ public class AfvSectorClaimer
     // What the reconnect recalled, for the log line once the restore is over (LogPanelAfterRestore).
     readonly List<string> _recalled = new();
 
+    // The logon position's line goes back on Transmit before any other a reconnect restores. vatSys
+    // sends its transmitting lines to the network in the order it is given them, and the first is
+    // the primary frequency pilots see - in vPilot, and on the network's maps, which also read the
+    // extensions against it. ML-GUN_CTR reconnected and came back with ARL as its primary, ARL's line
+    // having been put back first. The others wait for it (WaitsForOwnLine), at most
+    // OwnLineFirstWait once vatSys is ready to transmit.
+    static readonly TimeSpan OwnLineFirstWait = TimeSpan.FromSeconds(15);
+    DateTime? _readyToTransmitAt;
+    bool _loggedOwnLineWait;
+
     // Keeps the memory from ageing out under a controller who leaves the panel alone - see
     // VscsTransmitMemory.Touch.
     static readonly TimeSpan MemoryTouchInterval = TimeSpan.FromMinutes(1);
@@ -113,6 +123,7 @@ public class AfvSectorClaimer
         _memoryTouchTimer = new System.Threading.Timer(
             _ => RunOnUiThread(TouchMemory), null, MemoryTouchInterval, MemoryTouchInterval);
         VscsLines.AwaitingRestore = name => _transmitToRestore.Contains(name);
+        VscsLines.WaitsForPrimary = WaitsForOwnLine;
         ResubscribeTransmitChanged();
     }
 
@@ -333,8 +344,65 @@ public class AfvSectorClaimer
 
     void StopTransmitRestore()
     {
+        var held = _transmitToRestore.Count > 0;
         _transmitToRestore.Clear();
+        _readyToTransmitAt = null;
+        _loggedOwnLineWait = false;
         _transmitRestoreTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+        // Lines VscsLines held back for the logon line (WaitsForOwnLine) go on now.
+        if (held)
+            VscsLines.ApplyPendingNow();
+    }
+
+    static bool IsOwnLine(string? name) =>
+        !string.IsNullOrEmpty(name)
+        && string.Equals(name, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase);
+
+    // Whether the line `name` must stay off Transmit for now, so the logon position's line comes on
+    // first and is the primary frequency - see OwnLineFirstWait. Only during a reconnect's restore,
+    // and only while the logon line is one it has yet to put back: a controller who was not on their
+    // own frequency before the drop is not put on it, and nothing waits for it.
+    bool WaitsForOwnLine(string name)
+    {
+        if (IsOwnLine(name))
+            return false;
+
+        var own = PositionCallsign.OwnConnection;
+        if (own is not { Length: > 0 } || !_transmitToRestore.Contains(own))
+            return false;
+
+        var ownLine = Audio.VSCSFrequencies.FirstOrDefault(f => IsOwnLine(f.Name));
+        if (ownLine is { Transmit: true })
+            return false;
+
+        // Somebody else picked the position up while this controller was away: it will not come
+        // back to them, and nothing waits for it.
+        var ownSector = SectorsVolumes.Sectors.FirstOrDefault(s => string.Equals(s.Callsign, own, StringComparison.OrdinalIgnoreCase));
+        if (ownSector != null && _tracker.ControlledByOthers.ContainsKey(ownSector.Name))
+            return false;
+
+        // Counted from when vatSys could put any line on Transmit: until then nothing goes on, the
+        // logon line included, so the wait would only use itself up.
+        if (Network.ValidATC && Audio.IsAFVConnected)
+        {
+            _readyToTransmitAt ??= DateTime.UtcNow;
+            if (DateTime.UtcNow - _readyToTransmitAt > OwnLineFirstWait)
+                return false;
+        }
+
+        if (!_loggedOwnLineWait)
+        {
+            _loggedOwnLineWait = true;
+            ActionLog.Log("Primary", $"Putting {own} back on transmit before the other lines, so it is the primary frequency", new
+            {
+                action = "vscs_restore_own_line_first",
+                own_line = own,
+                waiting = _transmitToRestore.Where(n => !IsOwnLine(n)).ToArray()
+            });
+        }
+
+        return true;
     }
 
     // Each line with its state and transceiver count: a line with none is dead (VscsLines.IsDead).
@@ -419,7 +487,8 @@ public class AfvSectorClaimer
         if (!Network.ValidATC)
             return;
 
-        foreach (var name in _transmitToRestore.ToList())
+        // The logon position's line first, so it is the primary frequency - see OwnLineFirstWait.
+        foreach (var name in _transmitToRestore.OrderBy(n => IsOwnLine(n) ? 0 : 1).ToList())
         {
             var frequency = Audio.VSCSFrequencies.FirstOrDefault(f => f.Name == name);
 
@@ -465,6 +534,10 @@ public class AfvSectorClaimer
                 continue;
             }
 
+            // Kept for a later pass while the logon line has yet to come on.
+            if (WaitsForOwnLine(name))
+                continue;
+
             // Both flags, in the order vatSys's own Transmit button writes them (VSCSControlDX,
             // VSCS_Button_Freq_Trans). AFV only builds transceivers for lines with Receive on
             // (AFV.UpdateTransceivers), and a line comes back from a reconnect Idle - Transmit
@@ -481,6 +554,10 @@ public class AfvSectorClaimer
                 own_callsign = Network.Me?.Callsign
             });
         }
+
+        // Extension lines VscsLines is adding wait for the logon line too (WaitsForOwnLine), and
+        // nothing else wakes them once it is on.
+        VscsLines.ApplyPendingNow();
     }
 
     // Whether to hold the position's grant back until vatSys has validated the controllers already
@@ -665,16 +742,6 @@ public class AfvSectorClaimer
                 return;
             }
 
-            // One enroute position more than this controller may work (issue #11): nothing is
-            // taken, and the line goes back to Receive.
-            if (!_tracker.IsMine(frequencySector) && !ExtensionLimit.Allows(frequencySector, _tracker.Owned))
-            {
-                ExtensionLimit.ReportFull(frequencySector);
-                frequency.Transmit = false;
-                frequency.Receive = true;
-                return;
-            }
-
             var withheld = new HashSet<string>(
                 PrimaryPosition.StaffedCoveredSectors(frequencySector, myCallsign),
                 StringComparer.OrdinalIgnoreCase);
@@ -822,20 +889,6 @@ public class AfvSectorClaimer
 
         if (!_tracker.ControlledByOthers.TryGetValue(sector.Name, out var owner))
             return;
-
-        // Neither asked for nor taken when it would be one enroute position too many (issue #11).
-        if (!ExtensionLimit.Allows(sector, _tracker.Owned))
-        {
-            DeferOnUiThread(() =>
-            {
-                RemoveHeldFromMmi(sector, owner.Cid);
-                if (frequency.Transmit)
-                    frequency.Transmit = false;
-                frequency.Receive = true;
-            });
-            ExtensionLimit.ReportFull(sector);
-            return;
-        }
 
         // Held for a controller whose connection dropped, or by one without the plugin: nobody can
         // answer a request, so the controller is asked whether to take it now instead
