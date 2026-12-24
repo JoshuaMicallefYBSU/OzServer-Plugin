@@ -78,6 +78,11 @@ public class AfvSectorClaimer
     DateTime? _readyToTransmitAt;
     bool _loggedOwnLineWait;
 
+    // Set for the restore's last pass, when its attempts have run out: whatever was held for the
+    // logon line goes on regardless, rather than being dropped with the restore. Attempts count from
+    // the connect, and a slow validation can leave fewer than OwnLineFirstWait of them.
+    bool _ownLineWaitOver;
+
     // Keeps the memory from ageing out under a controller who leaves the panel alone - see
     // VscsTransmitMemory.Touch.
     static readonly TimeSpan MemoryTouchInterval = TimeSpan.FromMinutes(1);
@@ -348,6 +353,7 @@ public class AfvSectorClaimer
         _transmitToRestore.Clear();
         _readyToTransmitAt = null;
         _loggedOwnLineWait = false;
+        _ownLineWaitOver = false;
         _transmitRestoreTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
 
         // Lines VscsLines held back for the logon line (WaitsForOwnLine) go on now.
@@ -365,7 +371,7 @@ public class AfvSectorClaimer
     // own frequency before the drop is not put on it, and nothing waits for it.
     bool WaitsForOwnLine(string name)
     {
-        if (IsOwnLine(name))
+        if (IsOwnLine(name) || _ownLineWaitOver)
             return false;
 
         var own = PositionCallsign.OwnConnection;
@@ -442,6 +448,16 @@ public class AfvSectorClaimer
 
         if (_transmitToRestore.Count == 0 || --_transmitRestoreAttemptsLeft <= 0)
         {
+            // Out of attempts with lines still held for the logon line: one last pass puts them on
+            // without it (see _ownLineWaitOver), so they are not lost with the restore.
+            if (_transmitToRestore.Count > 0 && !_ownLineWaitOver && _loggedOwnLineWait)
+            {
+                _ownLineWaitOver = true;
+                ActionLog.Log("Primary", $"Gave up waiting for {PositionCallsign.OwnConnection} to come back on transmit first; putting the other lines back now",
+                    new { action = "vscs_own_line_wait_given_up", own_line = PositionCallsign.OwnConnection, waiting = _transmitToRestore.ToArray() });
+                RestoreRememberedTransmits();
+            }
+
             // Whatever is left was not this controller's to take back (a sector somebody else picked
             // up while they were away), or is theirs but never got a line. Logged with which, so a
             // frequency missing after a reconnect can be explained.

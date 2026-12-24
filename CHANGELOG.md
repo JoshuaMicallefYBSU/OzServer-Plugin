@@ -4,7 +4,7 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
 
 ### Added
 
@@ -22,6 +22,10 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 - **No more limit on ENR extensions.** You can extend into as many enroute positions as you need:
   OzServer no longer stops you at four or six extensions, no longer shows the "Maximum sectors
   reached" message, and no longer looks up your VATSIM hours.
+- **Instructor connections take no sectors on their own.** Logged on as an instructor (`SY_I_APP`)
+  alongside the controller working the position, you are no longer given the position's sectors on
+  logon, transmitting on the trainee's frequency takes and asks for nothing, and you are not counted
+  as staffing the position. You can still take or request sectors from the Sectors window.
 
 ### Fixed
 
@@ -29,7 +33,12 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
   extended, your extensions' frequencies could come back on Transmit before your own, and the first
   one back became your primary - so pilots in vPilot and the network's maps showed an extension's
   frequency (ARL instead of GUN, say), and the maps showed your extensions wrongly too. Your own
-  position's frequency now goes back on Transmit first, and the others follow it.
+  position's frequency now goes back on Transmit first, and the others follow it. If your own
+  frequency is slow to come back, the others still come back on Transmit rather than being left
+  off.
+- **No more false error on a SweatBox.** Connecting to a SweatBox could put "Couldn't read flights
+  from OzServer to bring back" in the Errors window, though nothing was wrong: only sector ownership
+  runs on a SweatBox, and OzServer no longer asks for flights there.
 
 ## [0.3.9] - 2026-12-15
 

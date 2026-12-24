@@ -220,6 +220,11 @@ public class FdrResumeActivation
             if (!Network.IsConnected || NetworkServer.Current == null)
                 return;
 
+            // Asked again after the wait: which server this is (a SweatBox runs sector ownership
+            // only) may only have become known since, and the read would be refused.
+            if (OzServerMode.FlightFeaturesOff)
+                return;
+
             var records = await _api.GetAllFlightsAsync();
             var myCid = NetworkIdentity.Current?.Cid;
             var cutoff = ServerClock.UtcNow - MaxRecordAge;
