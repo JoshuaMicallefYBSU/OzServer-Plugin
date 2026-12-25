@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Open an [issue](https://github.com/JoshuaMicallefYBSU/OzServer-Plugin/issues/new/choose) and fill
+Open an [issue](https://github.com/OzSystems/OzServer-Plugin/issues/new/choose) and fill
 in the form.
 
 **Attach the log** — `Documents\vatSys Files\ozserver_<yyyymmdd>.txt`. Nearly every bug in this
@@ -71,7 +71,7 @@ Every installed copy updates itself from this repository's GitHub releases, and 
      [vatSys Launcher](https://github.com/badvectors/vatSysLauncher) installs
    - `OzServerPlugin.dll`, which the self-updater installs
 4. **A normal release, marked latest.** The launcher's listing comes from VATPAC
-   (`https://vatpac.org/api/Plugins`), which follows GitHub's *latest* release, and a pre-release
+   (`https://plugins.vatpac.org/api/plugins`), which follows GitHub's *latest* release, and a pre-release
    or a draft is never "latest".
 
 The OzServer API picks a new release up within about five minutes. A controller who opens vatSys
@@ -94,6 +94,11 @@ Things to know:
 - **Never rename `OzServerPlugin.dll`, or the repository.** The DLL name is the launcher's
   `DllName`, by which it finds existing installs, and the repository name is the launcher's install
   folder (`Plugins\OzServer-Plugin`). Both are also built into the self-updater.
+- **Never create or fork a repository at `JoshuaMicallefYBSU/OzServer-Plugin`,** where this one was
+  until December 2026. GitHub forwards that address here, and plugins up to 0.4.2 update from nowhere
+  else; anything new there ends the forwarding for good.
+- **The launcher installs the zip, never the bare DLL.** On VATPAC's plugins page the entry's release
+  file is `OzServerPlugin-*.zip`. Set to the DLL, a launcher update deletes the plugin and then fails.
 - **The launcher compares FileVersions.** It offers an update when the installed DLL's FileVersion
   is below the version VATPAC lists, which comes from the tag. Keep the tag and `<Version>` equal.
 - **A tag ahead of the assembly reaches nobody.** If `v0.1.9` carries a DLL still stamped `0.1.8`,

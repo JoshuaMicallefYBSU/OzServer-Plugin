@@ -35,7 +35,7 @@
         <Authors>OzServer Dev Team</Authors>
         <Company>OzServer</Company>
         <Copyright>Copyright (c) 2026 OzServer Dev Team</Copyright>
-        <RepositoryUrl>https://github.com/JoshuaMicallefYBSU/OzServer-Plugin</RepositoryUrl>
+        <RepositoryUrl>https://github.com/OzSystems/OzServer-Plugin</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
         <PackageProjectUrl>https://ozserver.org</PackageProjectUrl>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>

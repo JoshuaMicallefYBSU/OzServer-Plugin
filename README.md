@@ -7,7 +7,7 @@
 
 # OzServer Plugin
 
-[![Latest release](https://img.shields.io/github/v/release/JoshuaMicallefYBSU/OzServer-Plugin?include_prereleases&label=release)](https://github.com/JoshuaMicallefYBSU/OzServer-Plugin/releases)
+[![Latest release](https://img.shields.io/github/v/release/OzSystems/OzServer-Plugin?include_prereleases&label=release)](https://github.com/OzSystems/OzServer-Plugin/releases)
 ![Platform](https://img.shields.io/badge/vatSys-plugin-blue)
 ![.NET Framework 4.7.2](https://img.shields.io/badge/.NET%20Framework-4.7.2-512BD4)
 
@@ -17,7 +17,7 @@ controllers without anyone leaving the scope.
 
 Claim a sector by transmitting on its frequency, extending into it, or logging on under its
 callsign. Ask another controller for one they hold. When a sector changes hands, its aircraft go
-with it. Everything is kept in step through the [OzServer API](https://github.com/JoshuaMicallefYBSU/OzServer-API),
+with it. Everything is kept in step through the [OzServer API](https://github.com/OzSystems/OzServer-API),
 and shown publicly on the live map at [ozserver.org](https://ozserver.org).
 
 > [!NOTE]
@@ -84,7 +84,7 @@ one of them, and OzServer names both in the Errors window. Delete the one you do
 
 1. Close vatSys.
 2. In the [vatSys Launcher](https://github.com/badvectors/vatSysLauncher), open **Plugins**, choose
-   `JoshuaMicallefYBSU/OzServer-Plugin` and your profile (not **All**), and press **Install**.
+   `OzSystems/OzServer-Plugin` and your profile (not **All**), and press **Install**.
 3. Start vatSys.
 
 The launcher installs into `Profiles\<your profile>\Plugins\OzServer-Plugin\`. If you installed
@@ -94,7 +94,7 @@ listed with the launcher's development plugins turned on.
 ### Manually
 
 1. Download `OzServerPlugin-v<version>.zip` from the
-   [latest release](https://github.com/JoshuaMicallefYBSU/OzServer-Plugin/releases/latest).
+   [latest release](https://github.com/OzSystems/OzServer-Plugin/releases/latest).
 2. Unzip it into a folder called `OzServer-Plugin` in your profile's plugin folder:
 
    ```
@@ -222,7 +222,7 @@ There is nothing to configure. The plugin always talks to `https://api.ozserver.
 
 **Where is the log?** The plugin writes a daily log to
 `Documents\vatSys Files\ozserver_<yyyymmdd>.txt`. Attach it to any
-[bug report](https://github.com/JoshuaMicallefYBSU/OzServer-Plugin/issues/new/choose).
+[bug report](https://github.com/OzSystems/OzServer-Plugin/issues/new/choose).
 
 | Symptom | Things to check |
 | --- | --- |
@@ -272,7 +272,7 @@ updater and the vatSys Launcher both install from there.
    with both files attached. Attach the zip first. Publish it as a normal release marked latest:
    the launcher only sees GitHub's latest release, and that never includes a pre-release or a draft.
    The script prints the `gh release create` command, with the commit as its `--target`.
-4. Check it with `gh api repos/JoshuaMicallefYBSU/OzServer-Plugin/releases/latest`.
+4. Check it with `gh api repos/OzSystems/OzServer-Plugin/releases/latest`.
 
 VATPAC's plugin list picks up the new release by itself. [CONTRIBUTING.md](CONTRIBUTING.md#publishing-a-release)
 covers what else publishing sets off (the Discord announcement, every client's self-update), and
@@ -329,9 +329,9 @@ covers how releases are published.
 
 Related repositories:
 
-- [OzServer-API](https://github.com/JoshuaMicallefYBSU/OzServer-API) — the backend this plugin
+- [OzServer-API](https://github.com/OzSystems/OzServer-API) — the backend this plugin
   talks to.
-- [OzServer-Website](https://github.com/JoshuaMicallefYBSU/OzServer-Website) — ozserver.org and its
+- [OzServer-Website](https://github.com/OzSystems/OzServer-Website) — ozserver.org and its
   live map.
 
 ## Acknowledgements

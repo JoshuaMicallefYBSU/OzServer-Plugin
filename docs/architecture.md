@@ -163,7 +163,7 @@ VatpacPlugin's handlers back.
 
 All under `{BaseUrl}/api/v1`. Every call carries `controller_cid`, `controller_callsign` and
 `server`. The API itself is documented in the
-[OzServer-API README](https://github.com/JoshuaMicallefYBSU/OzServer-API#api-reference).
+[OzServer-API README](https://github.com/OzSystems/OzServer-API#api-reference).
 
 | Endpoint | Used for |
 | --- | --- |
