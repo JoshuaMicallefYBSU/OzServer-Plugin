@@ -184,10 +184,15 @@ public class PrimaryPositionWatcher
         if (OzServerMode.Disabled)
             return;
 
+        // Nothing is taken on an instructor's behalf, and an instructor leaving frees nothing: they
+        // were never counted as staffing the position (PositionCallsign.IsInstructor).
+        if (PositionCallsign.OwnIsInstructor)
+            return;
+        departed = departed.Where(callsign => !PositionCallsign.IsInstructor(callsign)).ToList();
+
         var freed = _tracker.Owned
             .SelectMany(PrimaryPosition.CoveredBy)
-            .Where(covered => departed.Any(callsign =>
-                string.Equals(callsign, covered.Callsign, StringComparison.OrdinalIgnoreCase)))
+            .Where(covered => departed.Any(callsign => PositionCallsign.Same(callsign, covered.Callsign)))
             .Select(covered => covered.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

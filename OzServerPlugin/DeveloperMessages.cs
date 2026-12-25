@@ -84,15 +84,19 @@ public class DeveloperMessages
         }
     }
 
-    void Show(OzServerDeveloperMessageDto message)
+    void Show(OzServerDeveloperMessageDto message) => UiThread.Guard(() => ShowUnguarded(message))();
+
+    void ShowUnguarded(OzServerDeveloperMessageDto message)
     {
+        // Guarded: a window that fails to build (14 Dec 2026 - see VatSysView.NoOwnTypesInXaml) is
+        // reported in the Errors window, instead of the exception closing vatSys.
         if (OzServerMode.Disabled)
             return;
 
         var window = new DeveloperMessageWindow(message);
         DeveloperReplyWindow? replyWindow = null;
 
-        window.ReplyRequested += () =>
+        window.ReplyRequested += () => UiThread.Guard(() =>
         {
             if (replyWindow is { IsDisposed: false })
             {
@@ -108,7 +112,7 @@ public class DeveloperMessages
                     window.Close();
             };
             ShowOwned(replyWindow);
-        };
+        })();
 
         // However it is closed, it has been read. Replying marks it read on the backend as well.
         window.FormClosed += (_, _) => _ = MarkReadAsync(message);

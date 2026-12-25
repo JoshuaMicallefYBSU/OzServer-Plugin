@@ -85,6 +85,8 @@ sealed class ArrivalListSync
             });
         };
         OzServerMode.DisabledChanged += (_, _) => RunOnUiThread(HandBackToVatSys);
+        // OzServer's lists still open from a live session are handed back on joining a SweatBox.
+        Network.Connected += (_, _) => RunOnUiThread(HandBackToVatSys);
     }
 
     // From Plugin.OnFDRUpdate: a flight vatSys has just finished comes off every open list now,
@@ -137,7 +139,7 @@ sealed class ArrivalListSync
     }
 
     static bool OzServerServes =>
-        !OzServerMode.Disabled && Network.IsConnected && NetworkServer.Current != null && NetworkIdentity.Current != null;
+        !OzServerMode.FlightFeaturesOff && Network.IsConnected && NetworkServer.Current != null && NetworkIdentity.Current != null;
 
     void Tick()
     {
@@ -196,8 +198,12 @@ sealed class ArrivalListSync
     }
 
     // UI thread.
-    void Open(string airport, Rectangle? bounds)
+    void Open(string airport, Rectangle? bounds) => UiThread.Guard(() => OpenUnguarded(airport, bounds))();
+
+    void OpenUnguarded(string airport, Rectangle? bounds)
     {
+        // Guarded: a window that fails to build (14 Dec 2026 - see VatSysView.NoOwnTypesInXaml) is
+        // reported in the Errors window, instead of the exception closing vatSys.
         if (_windows.TryGetValue(airport, out var existing) && !existing.IsDisposed)
         {
             existing.BringToFront();
@@ -228,10 +234,11 @@ sealed class ArrivalListSync
         _ = RefreshAsync(airport);
     }
 
-    // UI thread. OzServer turned off: every list goes back to being vatSys's.
+    // UI thread. OzServer turned off, or connected to a SweatBox (sectors only): every list goes back
+    // to being vatSys's.
     void HandBackToVatSys()
     {
-        if (!OzServerMode.Disabled)
+        if (!OzServerMode.FlightFeaturesOff)
             return;
         foreach (var window in _windows.Values.ToList())
         {

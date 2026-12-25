@@ -1,0 +1,27 @@
+<!--
+    The content of DeveloperReplyWindow: what the reply is to, a box to type it in, a line for the
+    outcome of Send, and Send / Cancel. Laid out like MessageView.
+-->
+<wpf:VatSysView
+    x:Class="OzServerPlugin.Wpf.DeveloperReplyView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolbox="clr-namespace:vatSysToolbox"
+    xmlns:wpf="clr-namespace:OzServerPlugin.Wpf"
+    FontSize="{x:Static wpf:VatSysFonts.WinVerySmall}">
+
+    <StackPanel Width="520">
+        <TextBlock x:Name="Subject" Margin="10,10,10,4" Height="16"
+                   TextTrimming="CharacterEllipsis" Foreground="{toolbox:VatSysColour InteractiveText}" />
+
+        <TextBox x:Name="Reply" Margin="10,0" Height="130" Style="{StaticResource MultilineTextBoxStyle}"
+                 FontSize="{x:Static wpf:VatSysFonts.WinVerySmall}" />
+
+        <TextBlock x:Name="Status" Margin="10,4,10,4" Height="18" Foreground="{toolbox:VatSysColour InteractiveText}" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+            <Button x:Name="SendButton" Content="Send" Width="110" Height="30" />
+            <Button x:Name="CancelButton" Content="Cancel" Width="110" Height="30" Margin="8,0,0,0" />
+        </StackPanel>
+    </StackPanel>
+</wpf:VatSysView>

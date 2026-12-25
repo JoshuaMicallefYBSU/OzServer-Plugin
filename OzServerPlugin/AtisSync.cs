@@ -37,7 +37,7 @@ public class AtisSync
     // or interval sends the same thing again.
     async Task PushAsync(bool quiet = false)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         var icao = vatsys.ATIS.AirportIcao;

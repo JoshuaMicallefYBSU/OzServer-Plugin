@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
+using OzServerPlugin.Wpf;
 using vatsys;
 
 namespace OzServerPlugin;
@@ -62,10 +63,13 @@ static class Scenarios
         Shots.Set(type, _tracker, "PluginClients",
             new HashSet<string>(new[] { Me, Mungo.Callsign, Gundagai.Callsign, Armidale.Callsign }, StringComparer.OrdinalIgnoreCase));
 
+        await Try("how-to menu entry", HowToMenuEntry);
         await Try("sectors window", SectorsWindow);
         await Try("prompts", Prompts);
         await Try("arrival list", ArrivalList);
         await Try("developer message", DeveloperMessage);
+        await Try("developer reply", DeveloperReply);
+        await Try("selcal debug", SelcalDebug);
     }
 
     static async Task Try(string what, Func<Task> scenario)
@@ -78,6 +82,41 @@ static class Scenarios
         {
             Console.Error.WriteLine($"{what}: {(ex as TargetInvocationException)?.InnerException ?? ex}");
         }
+    }
+
+    // ---- menu ---------------------------------------------------------------------------------
+
+    // Not a picture: a check that the plugin puts "OzServer How-To" where it means to. The host
+    // window is given a menu shaped like vatSys's Info menu, then one without it.
+    static async Task HowToMenuEntry()
+    {
+        var menu = new MenuStrip { Name = "mainMenu" };
+        var info = new ToolStripMenuItem("Info") { Name = "aISToolStripMenuItem" };
+        info.DropDownItems.Add(new ToolStripMenuItem("About"));
+        info.DropDownItems.Add(new ToolStripMenuItem("AIS Display"));
+        info.DropDownItems.Add(new ToolStripSeparator { Name = "infoStripSeparator", Visible = false });
+        menu.Items.Add(info);
+        Shots.Host.Controls.Add(menu);
+        Shots.Host.MainMenuStrip = menu;
+
+        var plugin = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Plugin));
+        Shots.Call(typeof(Plugin), plugin, "AddHowToButton");
+        await Task.Delay(600);
+        var last = info.DropDownItems.Cast<ToolStripItem>().Last();
+        Console.WriteLine($"How-To entry: Info menu ends with \"{last.Text}\"; separator shown: {info.DropDownItems["infoStripSeparator"].Available}; entries: {info.DropDownItems.Count}");
+
+        // A vatSys with no menu of that name: the entry goes under Tools through the plugin API.
+        menu.Items.Remove(info);
+        var before = (Shots.Get(typeof(MMI), null, "PluginMenuItems") as System.Collections.ICollection)?.Count ?? 0;
+        Shots.Call(typeof(Plugin), plugin, "AddHowToButton");
+        await Task.Delay(600);
+        var after = (Shots.Get(typeof(MMI), null, "PluginMenuItems") as System.Collections.ICollection)?.Count ?? 0;
+        var fallback = ((System.Collections.IEnumerable)Shots.Get(typeof(MMI), null, "PluginMenuItems")!).Cast<vatsys.Plugin.CustomToolStripMenuItem>().LastOrDefault();
+        Console.WriteLine($"How-To entry without an Info menu: plugin menu items {before} -> {after}; category: {fallback?.Category}; text: \"{fallback?.Item.Text}\"");
+
+        Shots.Host.MainMenuStrip = null;
+        Shots.Host.Controls.Remove(menu);
+        menu.Dispose();
     }
 
     // ---- Sectors window -----------------------------------------------------------------------
@@ -97,11 +136,21 @@ static class Scenarios
         await Task.Delay(300);
         Shots.Save(window, "sectors-window");
 
+        // Not a picture: a rebuild of a list (every poll that changes it) keeps where it is scrolled.
+        var available = (SectorTree)Shots.Get(type, window, "_availSectorsView")!;
+        available.ScrollOffset = 8;
+        await Task.Delay(200);
+        var before = available.ScrollOffset;
+        Shots.Set(type, window, "_availableTreeSignature", null);
+        Shots.Call(type, window, "PopulateAvailableList");
+        await Task.Delay(300);
+        Console.WriteLine($"Available list scrolled to row {before}, rebuilt, now at row {available.ScrollOffset}");
+        available.ScrollOffset = 0;
+        await Task.Delay(200);
+
         // Controlled: who holds what.
         var modes = type.GetNestedType("SectorListMode", BindingFlags.NonPublic)!;
         Shots.Call(type, window, "SetSectorListMode", Enum.Parse(modes, "Controlled"));
-        Press(window, "_controlledModeButton", true);
-        Press(window, "_availableModeButton", false);
         await Task.Delay(400);
         Open(window, "_availSectorsView", "Centre");
         Open(window, "_availSectorsView", "Centre", "MUN");
@@ -109,9 +158,18 @@ static class Scenarios
         Shots.Save(window, "sectors-window-controlled");
 
         // A request staged for Yarrowee, which Mungo holds: not sent until Apply Changes.
-        Shots.Call(type, window, "StageSectorChange", Sector("YWE"), true);
-        await Task.Delay(400);
-        Shots.Save(window, "sectors-window-request-staged");
+        // Staging asks VscsLines whether the sector is HF, which needs vatSys's audio, and this host
+        // has none: the picture is skipped then, rather than every scene after it.
+        try
+        {
+            Shots.Call(type, window, "StageSectorChange", Sector("YWE"), true);
+            await Task.Delay(400);
+            Shots.Save(window, "sectors-window-request-staged");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"request staged: {(ex as TargetInvocationException)?.InnerException?.Message ?? ex.Message}");
+        }
         Shots.Call(type, window, "DiscardStagedChanges");
 
         // The same request once sent, waiting on Mungo.
@@ -134,8 +192,6 @@ static class Scenarios
 
         // And one arriving: the controller logging on to a sector Benalla covers asks for it.
         Shots.Call(type, window, "SetSectorListMode", Enum.Parse(modes, "Available"));
-        Press(window, "_controlledModeButton", false);
-        Press(window, "_availableModeButton", true);
         await Task.Delay(300);
         Open(window, "_availSectorsView", "Centre");
         var wanted = _tracker.Owned.FirstOrDefault(s => s.Name != "BLA" && s.Callsign != null && s.Callsign.EndsWith("_CTR", StringComparison.Ordinal))
@@ -155,8 +211,8 @@ static class Scenarios
         });
         await Task.Delay(400);
 
-        var requested = (TreeView)Shots.Get(type, window, "_requestedChangesView")!;
-        var heading = requested.Nodes.Cast<TreeNode>().FirstOrDefault(n => n.Text.Contains("Release Sector Jurisdiction"));
+        var requested = (SectorTree)Shots.Get(type, window, "_requestedChangesView")!;
+        var heading = requested.Nodes.FirstOrDefault(n => n.Text.Contains("Release Sector Jurisdiction"));
         if (heading?.Nodes.Count > 0)
             requested.SelectedNode = heading.Nodes[0];
         await Task.Delay(700);
@@ -170,10 +226,10 @@ static class Scenarios
     // Opens a row the way a click on it does: the category, then the sector under it by name.
     static void Open(Form window, string view, string category, string? sector = null)
     {
-        var tree = (TreeView)Shots.Get(window.GetType(), window, view)!;
-        var node = tree.Nodes.Cast<TreeNode>().FirstOrDefault(n => n.Text.Contains(category));
+        var tree = (SectorTree)Shots.Get(window.GetType(), window, view)!;
+        var node = tree.Nodes.FirstOrDefault(n => n.Text.Contains(category));
         if (node != null && sector != null)
-            node = node.Nodes.Cast<TreeNode>().FirstOrDefault(n => (n.Tag as SectorsVolumes.Sector)?.Name == sector);
+            node = node.Nodes.FirstOrDefault(n => (n.Tag as SectorsVolumes.Sector)?.Name == sector);
         if (node == null || node.IsExpanded)
             return;
         Shots.Call(window.GetType(), window, "ToggleNodeExpansion", tree, node);
@@ -181,13 +237,6 @@ static class Scenarios
 
     static void ApplyRequests(OzServerMyRequestsDto requests) =>
         Shots.Call(typeof(OzServerOwnershipTracker), _tracker, "ApplyRequests", requests);
-
-    static void Press(Form window, string button, bool pressed)
-    {
-        var control = Shots.Get(window.GetType(), window, button)!;
-        control.GetType().GetProperty("Pressed")?.SetValue(control, pressed);
-        ((Control)control).Invalidate();
-    }
 
     // ---- prompts and notices ------------------------------------------------------------------
 
@@ -246,6 +295,10 @@ static class Scenarios
         // The update notice, for the version this build is.
         var running = Assembly.GetExecutingAssembly().GetName().Version!;
         await Shoot("update-window", () => Shots.Static(typeof(PluginUpdater), "AnnounceAsync", running, running));
+
+        // The notice after an update that was applied as vatSys started, from the version before.
+        var previous = new Version(running.Major, running.Minor, Math.Max(0, running.Build - 1));
+        await Shoot("update-applied-window", () => Shots.Static(typeof(PluginUpdater), "AnnounceAppliedAsync", previous));
     }
 
     // Opens whatever `open` opens, saves each new window, and closes it again.
@@ -353,5 +406,48 @@ static class Scenarios
             window.Show(Shots.Host);
             return null;
         });
+    }
+
+    // Typed into, as well as pictured: the reply box is WPF inside vatSys's WinForms frame, and
+    // the keys have to get through to it.
+    static async Task DeveloperReply()
+    {
+        var window = new DeveloperReplyWindow("Server restart at 1200Z", _ => Task.FromResult<string?>("OzServer is not answering"));
+        window.Show(Shots.Host);
+        Shots.SquareCorners(window);
+        window.Activate();
+        await Task.Delay(600);
+        Shots.Save(window, "developer-reply");
+
+        SendKeys.SendWait("Thanks, noted.");
+        await Task.Delay(300);
+        Shots.Save(window, "developer-reply-typed");
+
+        // Send, against a server that refuses it: the reason shows and the text stays.
+        var view = (DeveloperReplyView)Shots.Get(typeof(DeveloperReplyWindow), window, "_view")!;
+        view.SendButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        await Task.Delay(300);
+        Shots.Save(window, "developer-reply-failed");
+        window.Close();
+        await Task.Delay(300);
+    }
+
+    // A code typed and Return pressed, which runs Check.
+    static async Task SelcalDebug()
+    {
+        var window = new SelcalDebugWindow();
+        window.Show(Shots.Host);
+        Shots.SquareCorners(window);
+        window.Activate();
+        await Task.Delay(600);
+
+        var view = (SelcalDebugView)Shots.Get(typeof(SelcalDebugWindow), window, "_view")!;
+        view.Code.Focus();
+        await Task.Delay(200);
+        SendKeys.SendWait("at1z{ENTER}");
+        await Task.Delay(400);
+        Shots.Save(window, "selcal-debug");
+        window.Close();
+        await Task.Delay(300);
     }
 }

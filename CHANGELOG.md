@@ -4,6 +4,406 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.4.2] - 2026-12-25
+
+### Fixed
+
+- **With only enroute online, departures go to whoever owns the TMA.** When an enroute controller
+  owns the TMA above the aerodrome on OzServer, its departures are handed to them, whichever enroute
+  frequency is on the strip. OzStrips fills the strip with the first enroute frequency online, which
+  could be somebody else's: with GUN owning Sydney's TMA and BIK online too, the departure went to
+  BIK. An enroute frequency typed on the strip by hand gives way too, as the two can't be told
+  apart. A TMA frequency on the strip is still followed, and so is any frequency on it when an
+  approach controller owns the TMA.
+- **A departure frequency nobody holds no longer stops the handoff.** The departure goes to whoever
+  owns the TMA above the aerodrome. If nobody does, it is left to vatSys as before.
+- **Frequencies used in two places are matched to the right one.** Some are shared around the
+  country - 123.0 is both Sydney Departures and Burnett - and a departure could go to the controller
+  of the wrong one. The sector nearest the aerodrome is now the one meant.
+
+## [0.4.1] - 2026-12-24
+
+### Changed
+
+- **Departures go to the frequency on their OzStrips strip.** When a departure frequency is set on
+  the flight's strip, that is the one OzServer hands the departure to - so a frequency changed on the
+  strip by hand is followed. With none set (no OzStrips window open, say, when APP is working alone),
+  the aerodrome's autofill rules choose it, as in 0.4.0. If nobody holds the strip's frequency, the
+  flight is left to vatSys.
+- **Only departures that get airborne are handed off.** A departure time entered by hand while the
+  aircraft is still on the ground is left to vatSys, as it always was; the handoff waits for the
+  aircraft to be seen airborne.
+- **Nothing changes without OzStrips.** With OzStrips not installed, or no autofill file for the
+  aerodrome, departures are left to vatSys's own behaviour.
+
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- **Departures are handed to the controller on their departure frequency as they get airborne.**
+  OzServer works out each departure's frequency from the aerodrome's OzStrips autofill file - the
+  same frequency OzStrips puts on the strip, from its runway, SID, route and radial - and hands the
+  tag to whoever holds that frequency the moment the flight departs: the controller who owns that
+  sector on OzServer, including one extended into it, or a controller on the network with it primed.
+  Only for a flight you are tracking, and only once. Nothing changes - vatSys behaves as it always
+  has - at an aerodrome with no autofill file, when none of the listed frequencies is held, when the
+  frequency is your own, or when you have already handed the flight to somebody.
+
+### Changed
+
+- **No more limit on ENR extensions.** You can extend into as many enroute positions as you need:
+  OzServer no longer stops you at four or six extensions, no longer shows the "Maximum sectors
+  reached" message, and no longer looks up your VATSIM hours.
+- **Instructor connections take no sectors on their own.** Logged on as an instructor (`SY_I_APP`)
+  alongside the controller working the position, you are no longer given the position's sectors on
+  logon, transmitting on the trainee's frequency takes and asks for nothing, and you are not counted
+  as staffing the position. You can still take or request sectors from the Sectors window.
+
+### Fixed
+
+- **Your own frequency is your primary again after a reconnect.** When you reconnected while
+  extended, your extensions' frequencies could come back on Transmit before your own, and the first
+  one back became your primary - so pilots in vPilot and the network's maps showed an extension's
+  frequency (ARL instead of GUN, say), and the maps showed your extensions wrongly too. Your own
+  position's frequency now goes back on Transmit first, and the others follow it. If your own
+  frequency is slow to come back, the others still come back on Transmit rather than being left
+  off.
+- **No more false error on a SweatBox.** Connecting to a SweatBox could put "Couldn't read flights
+  from OzServer to bring back" in the Errors window, though nothing was wrong: only sector ownership
+  runs on a SweatBox, and OzServer no longer asks for flights there.
+
+## [0.3.9] - 2026-12-15
+
+### Fixed
+
+- **OzServer's windows open without errors after an update.** In the session OzServer updated
+  itself as vatSys started, every OzServer window - the Sectors window, the Arrival List and the
+  message windows - put an error in the Errors window ("CustomScrollBar ... does not have a
+  resource") instead of opening properly. 0.3.8.9 fixed the windows themselves
+  but not vatSys's scroll bar inside them. They now open normally, scroll bar included.
+
+## [0.3.8.9] - 2026-12-15
+
+### Changed
+
+- **On a SweatBox, OzServer now handles sector ownership only.** Claiming, requesting and handing
+  over sectors, the Sectors window and VSCS work as on live VATSIM. Everything else is left to
+  vatSys: flight plans aren't shared or brought back, tags don't move with sectors or come back
+  after a disconnect, flights aren't coupled or activated automatically, and the ATIS, Arrival Lists,
+  TAS checks and FMP display levels are vatSys's own.
+
+### Fixed
+
+- **vatSys no longer closes when you open an OzServer window after an update.** When OzServer
+  updated itself as vatSys started, its windows could not be built in that session: opening the
+  Sectors window or the Arrival List closed vatSys, and the message windows could do the same. They
+  now open normally, and a window that does fail to open is reported in the Errors window instead
+  of closing vatSys.
+- **Arrival List strips can be dragged all the way down the window.** A strip dragged below the
+  last one in the list disappeared once it passed the end of the list. It now follows the mouse to
+  the bottom of the window, and dropping it anywhere below the list puts it last in the sequence.
+- **Flights departing under your airspace are no longer activated and flashed at you.** A flight
+  climbing out of an aerodrome below a sector you hold, such as Dubbo under BKE, counted as outside
+  your airspace and was activated as an inbound, flashing its tag at you as a handoff. It is now left
+  pre-active for you to activate when the pilot calls, as for one departing inside your sector.
+
+## [0.3.8.8] - 2026-12-14
+
+### Added
+
+- **A recommended TAS for flights running early or late.** The TAS checks now send when each leg
+  began and the TAS it was flown at, so the OzServer console can show the TAS that would have got
+  vatSys's estimate right, to the nearest 10 kt.
+
+### Fixed
+
+- **Your extra frequencies come back after a reconnect.** OzServer asked vatSys for them before the
+  voice connection (AFV) was up, so vatSys showed "AFV: Could not find frequency" for each and left
+  them dead on the panel: ELW reconnected with BLA, MUN and WON on Transmit and got none of them.
+  They are now asked for once AFV has connected, and a line left without transceivers is asked for
+  again.
+- **TAS checks carry on through a reconnect or a handoff.** A flight picked up part way between
+  two waypoints, after a reconnect, a vatSys restart or a handoff, now keeps the leg already being
+  timed, so the next waypoint is still checked. VOZ867's ARRAN went unrecorded after a restart.
+
+## [0.3.8.7] - 2026-12-14
+
+### Added
+
+- **TAS checks for the OzServer team.** For every flight you track, OzServer now checks whether it is
+  flying the TAS in its flight plan, as the OzTAS plugin did: each leg is timed against vatSys's
+  estimate, while the aircraft is within 4,000 ft of its RFL, on its route and not vectored. The
+  checks go to the OzServer console only. Nothing changes in vatSys.
+
+## [0.3.8.6] - 2026-12-10
+
+### Fixed
+
+- **Rejecting the "request this sector?" prompt no longer crashes vatSys.** Choosing Reject after
+  transmitting on a frequency another controller holds put the line back on Receive from the
+  button click, which sent vatSys's audio update into an endless loop until it closed. The same
+  could happen from any OzServer button that changes a VSCS line, including the Sector
+  Configuration window's; every one of them is now safe.
+
+## [0.3.8.5] - 2026-12-09
+
+### Fixed
+
+- **The 150 hours for six ENR extensions now match stats.vatsim.net.** Your hours at C1 and above
+  are added up from every ATC session VATSIM has on record, as stats.vatsim.net shows them. VATSIM's
+  summary totals, used until now, could leave whole sessions out and keep a controller with more
+  than 150 hours on four extensions.
+
+## [0.3.8.4] - 2026-12-09
+
+### Fixed
+
+- **Switching off a sub-sector's frequency no longer gives the sub-sector away** while you hold the
+  sector above it. Its airspace is worked on that sector's frequency, so it stays yours. To give it
+  away, drop it in the Sector Configuration window.
+- **Taking back a sub-sector under a sector you hold no longer adds its frequency.** It is added
+  like MAE under BLA: the airspace comes back with no new VSCS line, and an idle line of its own is
+  cleared from the panel.
+- **Flight plans with no radar return now move with their sector.** When a sector changes hands,
+  the tags you hold in it are handed over whether or not they are coupled to a radar return. An
+  uncoupled flight goes with the sector it is controlled from, or with the sector its flight plan
+  places it in. They are also shown in the preview of what a sector will bring with it, and accepted
+  without flashing on the receiving side.
+
+## [0.3.8.3] - 2026-12-06
+
+### Added
+
+- **The SAR time is shared between controllers.** vatSys keeps a flight's SAR time on the scope it
+  was set on only. It now goes with the tag like the rest of the label: every controller sees the
+  SAR time the tracking controller has set, and it stays with the flight through a handoff, a
+  sector change and a reconnect. Clearing it clears it for everyone.
+
+## [0.3.8.2] - 2026-12-05
+
+### Fixed
+
+- **Collapsing a heading in the Sector Configuration window no longer leaves a hidden row
+  selected.** The selection moves to the heading you collapsed, as it did before 0.3.8 (or clears,
+  where the heading cannot be selected). The arrow button no longer moves a sector you cannot see,
+  and the Up and Down keys work straight away.
+- **A sector list that would contain itself is refused instead of closing vatSys.** Since 0.3.8 the
+  lists would have looped on such a row until vatSys closed without a message; the row is now
+  refused, and reported in the Errors window, as it was before 0.3.8.
+
+## [0.3.8.1] - 2026-12-05
+
+### Added
+
+- **Relief and instructor callsigns are recognised.** Logging on as ML__APP is logging on to ML_APP:
+  you are given its sectors, its frequency is yours, and other controllers' clients treat you as
+  ML_APP. An instructor's ML_I_APP works the same way, for an I1 or I3 rating only.
+
+### Fixed
+
+- **vatSys could crash when Apply gave you a sector.** Taking a sector's frequency off the VSCS
+  panel, then picking the sector up again in the Sector Configuration window and pressing Apply,
+  could close vatSys without a message (Wonthaggi, under Huon). What Apply sets up after it
+  succeeds - the sector on the scope, its frequency on the panel and on Transmit - now runs once
+  the click has finished, as it already did for a sector handed over by another controller.
+- **One lost sync no longer opens the Errors window.** A single poll of OzServer that timed out showed
+  "Couldn't refresh sector state from OzServer" at once, and reported it to the OzServer team, though the next
+  poll a few seconds later caught up. It is now shown only after three syncs in a row have failed.
+
+## [0.3.8] - 2026-12-03
+
+### Changed
+
+- **The plugin's windows are drawn with WPF.** The Sector Configuration window, the Arrival List,
+  the prompts and notices, the OzServer announcement and reply windows, and the SELCAL debug
+  window keep vatSys's own window frame and look the same, but what is inside them is now WPF,
+  styled with [vatSysToolbox](https://github.com/YuKitsune/vatSysToolbox). The Sector Configuration
+  window's lists scroll with vatSys's scroll bar directly, without the workarounds the WinForms
+  tree needed to keep its own scroll bar hidden.
+
+## [0.3.7.2] - 2026-12-01
+
+### Fixed
+
+- **A frequency could be missing after a crash, though you still held its sector.** The frequencies
+  you were transmitting on were not always remembered: not if you had left the VSCS panel alone for
+  two hours, not if the plugin had put you on one itself, and not if vatSys had yet to report your
+  position when you reconnected. A sector worked under another (Wonthaggi, under Huon) then came back
+  without its line. All three are fixed, and a line still to be put back is no longer removed.
+
+## [0.3.7.1] - 2026-12-01
+
+### Added
+
+- **HF and VHF positions are kept apart.** A controller logged on to an HF position (Brisbane Radio)
+  can no longer open a VHF sector, nor one on a VHF position an HF sector: the two cannot be
+  cross-coupled. Transmitting on one, or adding it in the Sectors window, says so and adds nothing.
+  Howe stays with Tasman, which it belongs to. FMP positions are not affected.
+
+- **The live map shows aircraft on ADS-C.** An aircraft with no radar return is drawn with
+  vatSys's ADS symbol rather than the arrow. Until now the map could not tell the two apart.
+
+### Fixed
+
+- **HF frequencies are never cross-coupled.** Gaining a sector worked on HF (Brisbane Radio) added
+  its frequency to the VSCS panel and put it on Transmit, coupled to the one you were on. HF lines
+  are no longer added or switched on for you, nor is any other line put on Transmit while you are
+  transmitting on HF: it goes on Receive.
+
+- **Leaving an HF frequency no longer releases its sector.** HF is worked one frequency at a time, so
+  switching from one to another gave the first sector up. Release HF sectors in the Sectors window.
+
+- **A sector could be shaded as yours without being yours.** One you had released from your
+  position's group came back onto the scope when you reconnected, though OzServer did not record it
+  as yours. It is now taken off again, and transmitting on its frequency claims it.
+
+## [0.3.7] - 2026-12-01
+
+### Fixed
+
+- **Handoffs accepted quickly are no longer refused.** An offer reached OzServer up to five seconds
+  after it was made, so a receiver who accepted sooner was refused, and their updates with it. An
+  offer, and its withdrawal, is now sent at once.
+
+- **A refused update is no longer taken as sent.** The plugin did not read OzServer's answer, so a
+  cleared level, scratchpad or route it had refused was not sent again for up to a minute. It now
+  goes again with the next update, and within two seconds while you are tracking the tag.
+
+- **Late updates for tags you have handed over are not sent.** Updates queued before the other
+  controller accepted went out afterwards under your name, and were refused.
+
+- **Your sectors stay on the scope when their own controller logs on.** vatSys took a sector you
+  held off you the moment the controller it belongs to connected, and OzServer put it back a
+  moment later. vatSys no longer does this for sectors you hold on OzServer: they stay yours until
+  they are requested and you accept, or until you release them.
+
+- **Aircraft in airspace worked without the plugin are reported steadily.** Inside a sector held by
+  a controller without the plugin, every client waited for that controller to report, then several
+  took the aircraft over and stopped again in turn, leaving positions up to 40 seconds old. They
+  are now left out of that choice, so one client reports each aircraft throughout.
+
+- **A tag held for a disconnected pilot is kept on OzServer.** It could be cleared from the record
+  within seconds of the pilot dropping out, though it was being held for you to take back.
+
+- **The five-minute hold for a disconnected pilot is five minutes.** The tag was reported as
+  dropped whenever vatSys next updated the flight, as much as ten minutes on, and one tag's hold
+  could extend another's.
+
+- **A PC clock that is out no longer matters to OzServer.** The plugin works out how far this PC's
+  clock is from the server's and allows for it when deciding whether an aircraft's record is out of
+  date. A clock more than ten seconds out is shown once in the Errors window.
+
+## [0.3.6] - 2026-11-30
+
+### Changed
+
+- **VatpacPlugin no longer takes sectors off you.** VatpacPlugin has its own sector handling: it
+  removes any sector you control whose frequency is on the VSCS panel without transmitting, each
+  time anything on the panel changes. That happened about three seconds into every APP logon and
+  again on every Transmit press, and OzServer put the sectors back a moment later, sometimes
+  after vatSys had already let go of the tags inside them. OzServer now switches that part of
+  VatpacPlugin off while it is running. The rest of VatpacPlugin is untouched, including its
+  "Extending" controller-info line. **Tools > Disable OzServer** gives VatpacPlugin its sector
+  handling back for the rest of the session. A VatpacPlugin version OzServer cannot do this to
+  safely is left alone, and OzServer then behaves as it did before.
+
+- **Approach and departure frequencies stay on your VSCS panel.** When you gain a terminal
+  area's sectors (at logon, by request, or in the Sectors window), the sub-sector frequencies
+  vatSys loaded are no longer removed. They stay as vatSys loaded them, idle, for you to switch
+  on if you want them; holding the sectors does not depend on it. Enroute sub-sector lines are
+  still removed (0.3.1's "fewer lines on the panel").
+
+### Fixed
+
+- **Pressing Receive on an idle frequency released its sector.** Receive, or Idle, pressed on a
+  line that was already idle was read as you leaving that frequency, and released a sector you
+  held on it. A sector is now released from the panel only when its line goes from Transmit or
+  Receive to Idle.
+
+## [0.3.5.1] - 2026-11-27
+
+### Added
+
+- **Times over waypoints, estimates and holds are saved to OzServer, and come back when you pick
+  a tag up.** Each route point now carries the time the aircraft passed it, any estimate set for
+  it (entered by a controller or received by EST), and a hold placed there with vatSys's Hold
+  command, with how long it is. When a tag becomes yours (on pickup, sector change or reconnect),
+  whatever your vatSys does not already have is put back: passed points, then holds, then
+  estimates. Nothing you already have is changed. The live map shows all of it.
+
+## [0.3.5] - 2026-11-27
+
+### Changed
+
+- **A release that is already out when you open vatSys is running by the time vatSys has opened.**
+  It is downloaded, verified and started while vatSys is still loading, with no restart: an
+  **OzServer update** window then says which version was installed, and has only an OK button.
+  The check normally adds a fraction of a second to startup; if it gets no
+  answer within 3 seconds, or the download takes more than 10, vatSys opens on the version you have
+  and the update is installed in the background as before. A release published while vatSys is open
+  still waits for a restart, and still offers one. The first update to arrive this way is the one
+  after this release: it is the installed version that does it.
+
+- **The enroute sector limit only applies when you log on as a CTR or FSS position.** Logged on
+  as anything else (APP, TWR and the rest), you can add enroute sectors without the 4 or 6
+  extension limit, and your VATSIM hours at C1 and above are not looked up.
+
+### Fixed
+
+- **A cleared level taken off a tag came back as the flight's RFL on other scopes.** When the
+  controller tracking a tag set its CFL to NONE - an arrival cleared for the approach, say - every
+  other OzServer scope showed the label empty for a few seconds and then filled it with the
+  requested level, so an aircraft on final could show 360. The label now stays empty.
+
+## [0.3.4] - 2026-11-27
+
+### Fixed
+
+- **vatSys's memory growing over a long session.** Two things were growing for as long as vatSys
+  stayed open:
+  - The sector request shading sat on the scope all session, even with nothing to shade, and
+    vatSys loses a little memory for every filled shape it paints whenever the scope is panned or
+    zoomed. The shading is now on the scope only while a request is showing.
+  - vatSys keeps every window and menu it has ever opened - each level, time and handoff menu
+    included - after it is closed. OzServer now releases them once a minute.
+- A flight plan vatSys had deleted could be kept in memory for the rest of the session.
+
+### Added
+
+- **Inbound flights are activated automatically.** An IFR flight plan that is still pre-active,
+  airborne outside every OzServer-held sector, is activated once it is within 150 nm of a held
+  sector that its route enters or passes within 50 nm of. vatSys gives it a code, which the pilot
+  is not told (the controller issues it on first contact as usual); no CFL is set and nobody takes
+  the tag. Only the controller holding the first such sector along the route activates it, and
+  every other OzServer controller's copy follows. VFR flight plans, and flights already inside a
+  held sector (such as an IFR departure from inside your airspace), are still activated by hand.
+- The memory line the log records every 15 minutes is followed by four more: every window in
+  vatSys by the window that owns it and by type, each named with the plugin it belongs to; how
+  many flight plans, radar tracks, maps, loaded assemblies and threads vatSys is holding; the
+  closed windows released; and how much work the plugin itself did - time in its update handlers
+  and on vatSys's display, memory allocated, and how much it fetched from OzServer. A long session
+  that slows down now shows what was growing, and whether the plugin was busy.
+
+### Changed
+
+- The memory lines carry on after **Disable OzServer**, so a disabled session can be compared
+  with a normal one. They are written to the log file only.
+- Less work in the background: the flight list fetched every few seconds no longer carries each
+  flight's plan and route (once OzServer is updated to match), is fetched once rather than by two
+  parts of the plugin separately, and is read without a second full copy of it. The list of
+  controllers online is worked out once per report rather than once per sector per controller, and
+  the Sectors window does the same while it is open.
+- Less work on vatSys's display: while a sector request is pending, the aircraft it would move are
+  re-marked at most ten times a second rather than on every radar and flight plan update, and a
+  handover no longer sends its flight plan update from the display's own thread.
+
+## [0.3.3] - 2026-11-25
+
+### Changed
+
+- **OzServer How-To** is now an entry in vatSys's **Info** menu, with the profile's other browser
+  entries, instead of a button of its own in the menu bar.
+
 ## [0.3.2] - 2026-11-25
 
 ### Added
