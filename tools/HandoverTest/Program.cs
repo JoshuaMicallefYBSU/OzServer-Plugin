@@ -429,13 +429,19 @@ static class Program
                 using (var hash = SHA256.Create())
                     sha = BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(Build(offered)))).Replace("-", "").ToLowerInvariant();
                 if (_scenario == "bad-hash") sha = new string('0', 64);
-                json = "{\"version\":\"" + offered + "\",\"url\":\"http://127.0.0.1:" + Port + "/releases/download/v" + offered
+                json = "{\"version\":\"" + offered + "\",\"url\":\"http://127.0.0.1:" + Port
+                       + (_scenario == "moved" ? "/moved" : "") + "/releases/download/v" + offered
                        + "/OzServerPlugin.dll\",\"sha256\":\"" + sha + "\"}";
             }
             payload = Encoding.UTF8.GetBytes(json);
             status = "200 OK";
         }
-        else if (path.StartsWith("/releases/download/v") && path.EndsWith("/OzServerPlugin.dll"))
+        else if (_scenario == "redirect" && path.StartsWith("/releases/download/"))
+        {
+            // As GitHub answers for a repository that has moved to another owner.
+            status = "301 Moved Permanently\r\nLocation: http://127.0.0.1:" + Port + "/moved" + path;
+        }
+        else if ((path = path.StartsWith("/moved/") ? path.Substring("/moved".Length) : path).StartsWith("/releases/download/v") && path.EndsWith("/OzServerPlugin.dll"))
         {
             if (_scenario == "slow-download") Thread.Sleep(12000);
             var version = path.Substring("/releases/download/v".Length).Split('/')[0];

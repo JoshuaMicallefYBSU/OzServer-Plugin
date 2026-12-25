@@ -10,6 +10,7 @@ public static class OzServerSettings
 {
     public const string BaseUrl = "http://127.0.0.1:47811";
     public const string PluginDownloadPrefix = BaseUrl + "/releases/download/";
+    public const string MovedDownloadPrefix = BaseUrl + "/moved/releases/download/";
 }
 
 // The plugin's log, written to the file the host names in OZ_TEST_LOG, each line marked with the

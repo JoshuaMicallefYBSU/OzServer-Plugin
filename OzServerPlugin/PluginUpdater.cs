@@ -23,7 +23,7 @@ namespace OzServerPlugin;
 // the repository's GitHub releases - one cheap request per client, no GitHub API quota spent, and a
 // release can be held back centrally. If OzServer cannot answer, GitHub's releases API is asked
 // directly. Either way the file itself is only ever downloaded from this repository's own GitHub
-// releases (DownloadPrefix).
+// releases (DownloadShape).
 //
 // A plugin cannot replace its own file: vatSys holds OzServerPlugin.dll open for the whole session,
 // so it cannot be overwritten or deleted while running. Windows does allow a loaded file to be
@@ -43,21 +43,26 @@ namespace OzServerPlugin;
 // it - see LaunchHandover.
 public class PluginUpdater
 {
-    const string Repository = "JoshuaMicallefYBSU/OzServer-Plugin";
-
+    // The repository's address in the OzSystems organisation, then the one it had before. The second
+    // is asked only when there is nothing at the first.
+    //
     // The list endpoint rather than /releases/latest, which excludes prereleases: a prerelease is
     // offered like any other release.
-    const string GitHubReleasesApi = "https://api.github.com/repos/" + Repository + "/releases";
+    static readonly string[] GitHubReleasesApis =
+    {
+        "https://api.github.com/repos/OzSystems/OzServer-Plugin/releases",
+        "https://api.github.com/repos/JoshuaMicallefYBSU/OzServer-Plugin/releases",
+    };
 
-    // The only location a download is accepted from, whichever source named it. A compromised
-    // OzServer can choose among published releases but cannot serve a file of its own.
-    const string DownloadPrefix = OzServerSettings.PluginDownloadPrefix;
-
+    // The only locations a download is accepted from, whichever source named it: the repository's
+    // two addresses. A compromised OzServer can choose among published releases but cannot serve a
+    // file of its own.
+    //
     // A release download in full: the prefix, a tag and an asset name, each a plain name. A prefix
     // match alone is not enough - Uri resolves "../" before the request is made, so a URL that
     // starts with the prefix can still end up in another repository.
     static readonly Regex DownloadShape = new(
-        "^" + Regex.Escape(DownloadPrefix) + @"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z",
+        "^(?:" + Regex.Escape(OzServerSettings.PluginDownloadPrefix) + "|" + Regex.Escape(OzServerSettings.MovedDownloadPrefix) + ")" + @"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     const string AssetName = "OzServerPlugin.dll";
@@ -474,16 +479,26 @@ public class PluginUpdater
     static async Task<Release?> GetGitHubReleaseAsync(CancellationToken cancel)
     {
         using var client = CreateClient();
-        using var response = await client.GetAsync(GitHubReleasesApi, cancel).ConfigureAwait(false);
 
-        // A repository with no releases answers 404, which is an ordinary state rather than a failure.
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return null;
+        foreach (var address in GitHubReleasesApis)
+        {
+            using var response = await client.GetAsync(address, cancel).ConfigureAwait(false);
 
-        response.EnsureSuccessStatusCode();
+            // No repository at this address, which is an ordinary state rather than a failure.
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                continue;
 
-        var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
 
+            return SelectRelease(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+        }
+
+        return null;
+    }
+
+    // The newest release in GitHub's list that this plugin would download.
+    static Release? SelectRelease(string body)
+    {
         Release? best = null;
 
         foreach (var release in JArray.Parse(body))

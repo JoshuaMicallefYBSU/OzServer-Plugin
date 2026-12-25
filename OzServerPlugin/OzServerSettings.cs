@@ -8,7 +8,9 @@ public static class OzServerSettings
     // Never ends in a slash, so callers can append "/api/v1/...".
     public const string BaseUrl = "https://api.ozserver.org";
 
-    // The only place a plugin update is ever downloaded from: this repository's GitHub releases.
-    // Ends in a slash. Held to by PluginUpdater whichever source named the release.
+    // The only places a plugin update is ever downloaded from: this repository's GitHub releases,
+    // under its first address and the one it has in the OzSystems organisation. Each ends in a
+    // slash. Held to by PluginUpdater whichever source named the release.
     public const string PluginDownloadPrefix = "https://github.com/JoshuaMicallefYBSU/OzServer-Plugin/releases/download/";
+    public const string MovedDownloadPrefix = "https://github.com/OzSystems/OzServer-Plugin/releases/download/";
 }

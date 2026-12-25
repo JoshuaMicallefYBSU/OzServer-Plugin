@@ -4,6 +4,14 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [0.4.3] - 2026-12-26
+
+### Changed
+
+- **Ready for OzServer's move to the OzSystems organisation on GitHub.** The plugin now accepts its
+  updates from the repository's new address as well as the old one. Nothing else changes, and there
+  is nothing you need to do.
+
 ## [0.4.2] - 2026-12-25
 
 ### Fixed
