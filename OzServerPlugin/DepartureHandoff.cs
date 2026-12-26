@@ -8,6 +8,10 @@ namespace OzServerPlugin;
 
 // Hands a departure to the controller who works it as it gets airborne (issue #17).
 //
+// The second line. DepartureAuthority settles who that is before take-off, and vatSys then offers the
+// flight to them alone; this passes on one that came to this controller all the same, because the
+// controller it belongs with is not running a plugin that takes part.
+//
 // Which controller is DepartureReceiver's: whoever holds its departure frequency, or, with only
 // enroute online, whoever owns the TMA above the aerodrome. The frequency is the one on the
 // flight's OzStrips strip when one is set there (OzStripsBridge). With none set - no OzStrips window
@@ -21,14 +25,18 @@ namespace OzServerPlugin;
 // The handoff goes to that controller's own sector (PositionCallsign.SectorOf), as SectorTagHandoff
 // addresses one: vatSys sends a handoff to a sector somebody is logged on to.
 //
-// Only a flight this session tracks, seen on the ground and then departed while this session was
-// watching - a resumed or reloaded flight that departed earlier is not handed off again - and only
-// once per departure, and only as it gets airborne: a departure time entered by hand while the
-// aircraft is still on the ground is vatSys's to handle as always. Nothing happens, and vatSys
+// Only a flight this session tracks, or is offered as it departs and accepts, seen on the ground and
+// then departed while this session was watching - a resumed or reloaded flight that departed earlier
+// is not handed off again (DepartureWatch) - and only once per departure, and only as it gets
+// airborne: a departure time entered by hand while the aircraft is still on the ground is vatSys's
+// to handle as always. Nothing happens, and vatSys
 // behaves as it always has, when OzStrips is not installed, the aerodrome has no autofill file,
 // neither the frequency nor the TMA is held, it is this controller's own, the flight is already being
 // handed to somebody, or the receiving controller is not yet visible on the network
 // (MMI.HandoffJurisdiction would drop the tag to nobody instead - see SectorTagHandoff).
+//
+// A tower or ground controller has nothing to hand off: vatSys never starts tracking a departure for
+// one (FDP2.FDRDeparted), and offers it to the controller of the airspace it is in on their own client.
 //
 // Decided on vatSys's UI thread, where OzStrips keeps its strips and vatSys's handoff menu runs.
 public sealed class DepartureHandoff
@@ -44,12 +52,16 @@ public sealed class DepartureHandoff
     // "airborne" a moment later; a time entered by hand comes with the aircraft still on the ground.
     // So a departure is given this long to be seen airborne before it is taken to be a hand entry.
     static readonly TimeSpan AirborneGrace = TimeSpan.FromSeconds(10);
-    static readonly TimeSpan AirborneRecheck = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan Recheck = TimeSpan.FromSeconds(2);
+
+    // When this session connected: a flight that departed before it was not seen departing.
+    DateTime _connectedAt = DateTime.MinValue;
 
     public DepartureHandoff(OzServerOwnershipTracker tracker, FdrSync fdrSync)
     {
         _tracker = tracker;
         _fdrSync = fdrSync;
+        Network.Connected += (_, _) => _connectedAt = DateTime.UtcNow;
         Network.Disconnected += (_, _) => _onGround.Clear();
     }
 
@@ -71,22 +83,30 @@ public sealed class DepartureHandoff
         if (!_onGround.TryRemove(fdr.Callsign, out _))
             return;
 
-        var giveUpAt = DateTime.UtcNow + AirborneGrace;
-        OnUiThread(() => Departed(fdr, giveUpAt));
-    }
-
-    // On the UI thread. Hands off once the aircraft is seen airborne; a departure still on the
-    // ground when the grace runs out was entered by hand, and is left to vatSys.
-    void Departed(FDP2.FDR fdr, DateTime giveUpAt)
-    {
-        if (!Network.IsConnected || OzServerMode.FlightFeaturesOff)
+        // A departure time put back after a reconnect, not a take-off.
+        if (!DepartureWatch.IsTakeOff(fdr.ATD, _connectedAt, DateTime.UtcNow))
             return;
 
-        if (!IsAirborne(fdr))
+        var noticedAt = DateTime.UtcNow;
+        OnUiThread(() => Departed(fdr, noticedAt, airborne: false));
+    }
+
+    // On the UI thread. Hands off once the aircraft is seen airborne and is this controller's; a
+    // departure still on the ground when the grace runs out was entered by hand, and is left to
+    // vatSys. `airborne`: it has been seen airborne already, whatever its radar return does now.
+    void Departed(FDP2.FDR fdr, DateTime noticedAt, bool airborne)
+    {
+        // Disconnected, reconnected or the departure cancelled while waiting.
+        if (!Network.IsConnected || OzServerMode.FlightFeaturesOff || fdr.ATD == DateTime.MaxValue || noticedAt < _connectedAt)
+            return;
+
+        var waited = DateTime.UtcNow - noticedAt;
+
+        if (!airborne && !IsAirborne(fdr))
         {
-            if (DateTime.UtcNow < giveUpAt)
+            if (waited < AirborneGrace)
             {
-                System.Threading.Tasks.Task.Delay(AirborneRecheck).ContinueWith(_ => OnUiThread(() => Departed(fdr, giveUpAt)));
+                LookAgain(fdr, noticedAt, airborne: false);
                 return;
             }
 
@@ -95,8 +115,20 @@ public sealed class DepartureHandoff
             return;
         }
 
-        HandOff(fdr);
+        switch (DepartureWatch.Next(fdr.IsTrackedByMe, fdr.IsTracked && !fdr.IsTrackedByMe,
+                    fdr.State == FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST, waited))
+        {
+            case DepartureWatch.Step.HandOff:
+                HandOff(fdr);
+                break;
+            case DepartureWatch.Step.Wait:
+                LookAgain(fdr, noticedAt, airborne: true);
+                break;
+        }
     }
+
+    void LookAgain(FDP2.FDR fdr, DateTime noticedAt, bool airborne) =>
+        System.Threading.Tasks.Task.Delay(Recheck).ContinueWith(_ => OnUiThread(() => Departed(fdr, noticedAt, airborne)));
 
     // The radar return says so: a flight with no return is not known to be airborne.
     static bool IsAirborne(FDP2.FDR fdr) => SectorLocator.LiveTrack(fdr) is { } track && !track.OnGround;
@@ -111,14 +143,11 @@ public sealed class DepartureHandoff
 
         // The strip's own frequency when the controller (or OzStrips) has set one; the autofill
         // rules otherwise.
-        var onStrip = OzStripsBridge.DepartureFrequency(fdr);
-        var source = onStrip != null ? "strip" : "rules";
-        var rules = DepartureRules.DepartureFrequencies(fdr);
-        IReadOnlyList<string> frequencies = onStrip != null ? new[] { onStrip } : rules;
+        var (choice, frequencies, source) = Receiver(fdr, _tracker);
 
         // Being handed to somebody already, by hand or by vatSys: that handoff stands.
         if (fdr.HandoffSector != null
-            || fdr.State is FDP2.FDR.FDRStates.STATE_HANDOVER or FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST)
+            || fdr.State == FDP2.FDR.FDRStates.STATE_HANDOVER)
         {
             Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - already being handed to {fdr.HandoffSector?.Name ?? "somebody"}, left as it is",
                 "departure_handoff_already_in_handover", frequencies, null, source);
@@ -132,9 +161,6 @@ public sealed class DepartureHandoff
             return;
         }
 
-        var aerodrome = Airspace2.GetAirport(fdr.DepAirport)?.LatLong;
-        var choice = DepartureReceiver.Choose(aerodrome, frequencies, rules, s => _tracker.OwnerOf(s)?.Callsign,
-            (khz, sectors) => PrimedBy(khz, sectors, aerodrome));
         if (choice == null)
         {
             Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - nobody holds {string.Join(", ", frequencies)} or the TMA above it, left to vatSys",
@@ -167,6 +193,24 @@ public sealed class DepartureHandoff
         MMI.HandoffJurisdiction(fdr, toSector);
         Log(fdr, $"Handed {fdr.Callsign} to {choice.Callsign} ({toSector.Name}) on departure from {fdr.DepAirport} - {why}",
             "departure_handoff", frequencies, choice, source);
+    }
+
+    // Who this departure should go to, the frequencies that say so and where they came from. On the
+    // UI thread, for the strip. DepartureAuthority asks the same before take-off.
+    internal static (DepartureReceiver.Choice? Choice, IReadOnlyList<string> Frequencies, string Source) Receiver(
+        FDP2.FDR fdr, OzServerOwnershipTracker tracker)
+    {
+        var onStrip = OzStripsBridge.DepartureFrequency(fdr);
+        var source = onStrip != null ? "strip" : "rules";
+        var rules = DepartureRules.DepartureFrequencies(fdr);
+        IReadOnlyList<string> frequencies = onStrip != null ? new[] { onStrip } : rules;
+        if (frequencies.Count == 0)
+            return (null, frequencies, source);
+
+        var aerodrome = Airspace2.GetAirport(fdr.DepAirport)?.LatLong;
+        var choice = DepartureReceiver.Choose(aerodrome, frequencies, rules, s => tracker.OwnerOf(s)?.Callsign,
+            (khz, sectors) => PrimedBy(khz, sectors, aerodrome));
+        return (choice, frequencies, source);
     }
 
     // The controller with the frequency primed for one of these sectors, for one OzServer has no

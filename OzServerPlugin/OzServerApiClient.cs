@@ -243,6 +243,28 @@ public class OzServerTasResultDto
     [JsonProperty("tas")] public int? Tas { get; set; }
 }
 
+// One departure not yet airborne, and the sector this plugin works out it should go to - see
+// DepartureAuthority.
+public class OzServerDepartureDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("sector")] public string Sector { get; set; } = "";
+    // "strip" or "rules": where its departure frequency came from.
+    [JsonProperty("source")] public string Source { get; set; } = "rules";
+}
+
+public class OzServerDepartureAuthoritiesDto
+{
+    [JsonProperty("departures")] public List<OzServerDepartureAuthorityDto> Departures { get; set; } = new();
+}
+
+public class OzServerDepartureAuthorityDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("sector")] public string Sector { get; set; } = "";
+    [JsonProperty("controller_callsign")] public string ControllerCallsign { get; set; } = "";
+}
+
 // POST /tas's answer: the legs OzServer carried over from whoever reported a flight before, for
 // flights this client picked up part way along a leg.
 public class OzServerTasReportResultDto
@@ -661,7 +683,10 @@ public class OzServerApiClient
         // dead Sectors window and nothing in the error log. The timer-driven callers refuse to
         // stack up by themselves, so this only bounds how long one request can hang, with
         // headroom for a large FDR batch on a slow connection.
-        var client = new HttpClient(ServerClock.Reading(new HttpClientHandler())) { Timeout = RequestTimeout };
+        //
+        // Answers are asked for compressed, and unpacked before anything here sees them.
+        var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
+        var client = new HttpClient(ServerClock.Reading(handler)) { Timeout = RequestTimeout };
         // Error bodies are parsed as JSON ({"message": "..."} - see ParseError), so JSON is asked
         // for explicitly.
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -753,8 +778,43 @@ public class OzServerApiClient
         });
 
     // One round trip for owned, controlled and requests, which are always consumed together.
+    //
+    // Asked every 3 seconds, and nearly always answered the same as before, so the last answer is
+    // kept and the server only says that it still stands - see KeptAnswer.
     public Task<OzServerSyncDto> GetSyncAsync() =>
-        GetAsync("/sectors/sync", () => new OzServerSyncDto(), SyncTimeout);
+        GetAsync("/sectors/sync", () => new OzServerSyncDto(), SyncTimeout, kept: LastSync);
+
+    static readonly KeptAnswer LastSync = new();
+
+    // The last answer to one GET, with the ETag it came with. Sent back as If-None-Match, the ETag
+    // lets the server answer 304 with no body while nothing has changed. A server that does not know
+    // about it answers in full, as it always did.
+    //
+    // Kept as the bytes and parsed again each time, so callers never share one set of objects.
+    sealed class KeptAnswer
+    {
+        readonly object _gate = new();
+        string? _session;
+        string? _etag;
+        byte[]? _body;
+
+        // Only for the session it was given to: another callsign or server is another answer.
+        public (string ETag, byte[] Body)? For(string session)
+        {
+            lock (_gate)
+                return _session == session && _etag != null && _body != null ? (_etag, _body) : null;
+        }
+
+        public void Keep(string session, string? etag, byte[] body)
+        {
+            lock (_gate)
+            {
+                _session = session;
+                _etag = etag;
+                _body = etag == null ? null : body;
+            }
+        }
+    }
 
     // Sectors other controllers own on OzServer (the backend excludes this CID). Taken from
     // OzServer's ownership records, not live VATSIM presence, so a position never claimed
@@ -868,6 +928,11 @@ public class OzServerApiClient
     public Task ReportNetworkControllersAsync(IEnumerable<OzServerNetworkControllerDto> controllers) =>
         PostAsync("/network/controllers", new { controllers = controllers.ToArray() });
 
+    // Who each departure should go to as it takes off. Answers what the server settled on for every
+    // flight, whoever reported it - see DepartureAuthority.
+    public Task<OzServerDepartureAuthoritiesDto> ReportDeparturesAsync(IEnumerable<OzServerDepartureDto> flights) =>
+        PostAsync<OzServerDepartureAuthoritiesDto>("/fdr/departures", new { flights = flights.ToArray() });
+
     // The TAS checks of every flight this controller tracks - see TasMonitor.
     public Task<OzServerTasReportResultDto> ReportTasAsync(IEnumerable<OzServerTasFlightDto> flights) =>
         PostAsync<OzServerTasReportResultDto>("/tas", new { flights = flights.ToArray() });
@@ -910,7 +975,7 @@ public class OzServerApiClient
     }
 
     // query is further parameters, already encoded ("view=state"); the log names the path alone.
-    async Task<T> GetAsync<T>(string path, Func<T> empty, TimeSpan? timeout = null, string? query = null)
+    async Task<T> GetAsync<T>(string path, Func<T> empty, TimeSpan? timeout = null, string? query = null, KeptAnswer? kept = null)
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
@@ -921,18 +986,25 @@ public class OzServerApiClient
         if (!string.IsNullOrEmpty(query))
             url += "&" + query;
 
+        var session = $"{cid}|{callsign}|{server}";
+        var last = kept?.For(session);
+
         HttpResponseMessage response;
         try
         {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (last is { } known)
+                request.Headers.TryAddWithoutValidation("If-None-Match", known.ETag);
+
             if (timeout is { } limit)
             {
                 // The client's own Timeout still applies; this only shortens it.
                 using var cancel = new System.Threading.CancellationTokenSource(limit);
-                response = await Http.GetAsync(url, cancel.Token).ConfigureAwait(false);
+                response = await Http.SendAsync(request, cancel.Token).ConfigureAwait(false);
             }
             else
             {
-                response = await Http.GetAsync(url).ConfigureAwait(false);
+                response = await Http.SendAsync(request).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -944,6 +1016,14 @@ public class OzServerApiClient
 
         using (response)
         {
+            if (response.StatusCode == HttpStatusCode.NotModified && last is { } unchanged)
+            {
+                ActionLog.LogAttempt("GET", path, true);
+                ApiOutage.End("API answered");
+                PluginWork.Api(path, 0);
+                return ReadJson<T>(new System.IO.MemoryStream(unchanged.Body, writable: false)) ?? empty();
+            }
+
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -955,6 +1035,15 @@ public class OzServerApiClient
             ActionLog.LogAttempt("GET", path, true);
             // An answer means the API is up: a restart announced earlier is over (ApiOutage).
             ApiOutage.End("API answered");
+            if (kept != null)
+            {
+                var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                PluginWork.Api(path, bytes.Length);
+                var answer = ReadJson<T>(new System.IO.MemoryStream(bytes, writable: false));
+                // Only once it has been read: one that cannot be is not worth being told still stands.
+                kept.Keep(session, response.Headers.ETag?.ToString(), bytes);
+                return answer ?? empty();
+            }
             return await ReadJsonAsync<T>(path, response.Content).ConfigureAwait(false) ?? empty();
         }
     }
@@ -970,7 +1059,11 @@ public class OzServerApiClient
     {
         using var stream = await content.ReadAsStreamAsync().ConfigureAwait(false);
         PluginWork.Api(path, stream.CanSeek ? stream.Length : 0);
+        return ReadJson<T>(stream);
+    }
 
+    static T? ReadJson<T>(System.IO.Stream stream)
+    {
         using var text = new System.IO.StreamReader(stream, Encoding.UTF8);
         using var json = new JsonTextReader(text);
         var serializer = JsonSerializer.CreateDefault();
@@ -994,6 +1087,36 @@ public class OzServerApiClient
 
     async Task PostAsync(string path, object body) => await PostRawAsync(path, body).ConfigureAwait(false);
 
+    // Whether the server has said it reads compressed bodies: it names gzip in an Accept-Encoding
+    // header on each answer to a POST. Followed answer by answer, so a server put back to a version
+    // that cannot is sent plain bodies again after one refused request.
+    static volatile bool _serverReadsGzip;
+    // Below this, compressing saves nothing worth the work.
+    const int CompressAbove = 1024;
+
+    static HttpContent JsonBody(string payload)
+    {
+        var bytes = Encoding.UTF8.GetBytes(payload);
+        var compress = _serverReadsGzip && bytes.Length > CompressAbove;
+        if (compress)
+        {
+            using var packed = new System.IO.MemoryStream();
+            using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+                gzip.Write(bytes, 0, bytes.Length);
+            bytes = packed.ToArray();
+        }
+
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        if (compress)
+            content.Headers.ContentEncoding.Add("gzip");
+        return content;
+    }
+
+    static void NoteReadsGzip(HttpResponseMessage response) =>
+        _serverReadsGzip = response.Headers.TryGetValues("Accept-Encoding", out var values)
+            && values.Any(v => v.IndexOf("gzip", StringComparison.OrdinalIgnoreCase) >= 0);
+
     // The body's own fields are serialised first, then controller_cid, controller_callsign and
     // server are merged in, so no DTO has to carry the session's identity itself.
     async Task<string> PostRawAsync(string path, object? requestBody = null)
@@ -1012,8 +1135,9 @@ public class OzServerApiClient
         HttpResponseMessage response;
         try
         {
-            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var content = JsonBody(payload);
             response = await Http.PostAsync(OzServerSettings.BaseUrl + "/api/v1" + path, content).ConfigureAwait(false);
+            NoteReadsGzip(response);
         }
         catch (Exception ex)
         {

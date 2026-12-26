@@ -46,6 +46,7 @@ public class Plugin : IPlugin
     // Moves aircraft with their sector when one changes hands on OzServer.
     readonly SectorTagHandoff _sectorTagHandoff;
     readonly DepartureHandoff _departureHandoff;
+    readonly DepartureAuthority _departureAuthority;
     // Previews which aircraft a staged or pending sector request would bring with it.
     readonly PendingSectorGhosts _pendingSectorGhosts;
     readonly AtisSync _atisSync;
@@ -167,6 +168,7 @@ public class Plugin : IPlugin
         // After the tracker, whose OwnershipChanged tells it a sector moved.
         _sectorTagHandoff = new SectorTagHandoff(_ownershipTracker, _fdrSync);
         _departureHandoff = new DepartureHandoff(_ownershipTracker, _fdrSync);
+        _departureAuthority = new DepartureAuthority(_ownershipTracker);
         // After the tracker, whose own open requests it reads alongside the window's staged set.
         _pendingSectorGhosts = new PendingSectorGhosts(_ownershipTracker);
         _atisSync = new AtisSync();
@@ -707,6 +709,8 @@ public class Plugin : IPlugin
         // After TagHandoff, so an accepted incoming strip is published as this controller's
         // jurisdiction rather than in the handover state vatSys delivered.
         Isolate("FdrSync", () => _fdrSync.OnFdrUpdate(updated));
+        // One still on the ground keeps the sector of the controller who takes it next.
+        Isolate("DepAuthority", () => _departureAuthority.OnFdrUpdate(updated));
         // A departure just airborne goes to the controller on its departure frequency (issue #17).
         Isolate("DepHandoff", () => _departureHandoff.OnFdrUpdate(updated));
         // A flight plan just activated by hand is coupled to its radar return if vatSys will not.

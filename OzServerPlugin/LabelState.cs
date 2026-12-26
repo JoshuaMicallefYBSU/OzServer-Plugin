@@ -188,8 +188,10 @@ public static class SarTimeText
 // network as this controller's own.
 public sealed class LabelStateMirror
 {
-    // A signal is a hint: FDR pushes arrive several a second across all controllers, and each
-    // would otherwise fetch the whole set. The timer covers a signal that never arrives.
+    // A signal is a hint: several can arrive together, and each would otherwise fetch the whole set.
+    // One that comes sooner than this after the last read is answered once the interval is up, not
+    // forgotten: the server signals only when something on a label has changed, so another may not
+    // follow for a while. The timer covers a signal that never arrives.
     static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(3);
     static readonly TimeSpan FallbackInterval = TimeSpan.FromSeconds(15);
 
@@ -213,19 +215,27 @@ public sealed class LabelStateMirror
     readonly OzServerApiClient _api = new();
     readonly System.Threading.Timer _timer;
     readonly Dictionary<string, Applied> _applied = new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Threading.Timer _deferred;
     int _running;
+    // 1 while a signal is waiting for _deferred.
+    int _signalWaiting;
     DateTime _lastRun = DateTime.MinValue;
 
     public LabelStateMirror()
     {
         MemoryBreakdown.Track("LabelStateMirror.applied", () => _applied.Count);
 
+        _deferred = new System.Threading.Timer(_ =>
+        {
+            Interlocked.Exchange(ref _signalWaiting, 0);
+            OnSignal();
+        }, null, System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
         _timer = new System.Threading.Timer(_ => _ = RefreshAsync(), null, FallbackInterval, FallbackInterval);
 
         OzServerEventStream.Shared.EventReceived += name =>
         {
             if (name == "fdr")
-                _ = RefreshAsync();
+                OnSignal();
         };
 
         Network.Disconnected += (_, _) =>
@@ -234,6 +244,27 @@ public sealed class LabelStateMirror
                 _applied.Clear();
         };
     }
+
+    // Reads now if it may, or as soon as it may: MinInterval after the last read began, and not while
+    // one is still going, whose answer may be from before the change.
+    void OnSignal()
+    {
+        var wait = MinInterval - (DateTime.UtcNow - _lastRun);
+        if (wait <= TimeSpan.Zero && Volatile.Read(ref _running) == 0)
+        {
+            _ = RefreshAsync();
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _signalWaiting, 1, 0) != 0)
+            return;
+        // Never beyond MinInterval, should this PC's clock have been put back since the last read.
+        if (wait > MinInterval)
+            wait = MinInterval;
+        _deferred.Change(wait > SignalRetry ? wait : SignalRetry, System.Threading.Timeout.InfiniteTimeSpan);
+    }
+
+    static readonly TimeSpan SignalRetry = TimeSpan.FromMilliseconds(250);
 
     async Task RefreshAsync()
     {

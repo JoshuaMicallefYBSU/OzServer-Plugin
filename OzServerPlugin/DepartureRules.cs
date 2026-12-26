@@ -451,6 +451,19 @@ static class DepartureRules
         }
     }
 
+    // How many aerodromes have an autofill file, or null when the folder is not there.
+    public static int? FileCount()
+    {
+        try
+        {
+            return Folder() is { } folder && Directory.Exists(folder) ? Directory.GetFiles(folder, "*.yml").Length : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     static string? _folder;
 
     // <profile>\Plugins\Configs, from vatSys's internal Settings.DatasetPath - as DuplicateInstallGuard

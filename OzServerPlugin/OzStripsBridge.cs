@@ -99,7 +99,14 @@ static class OzStripsBridge
             ActionLog.Log("DepHandoff", _instance != null && _getStrip != null && _departureFrequency != null
                     ? "OzStrips found: departures use the frequency set on their strip"
                     : "OzStrips is loaded but its strips can't be read (a version this plugin doesn't know?): departures use the autofill rules",
-                new { action = "ozstrips_bridge", found = _departureFrequency != null, assembly = type.Assembly.GetName().ToString() });
+                new
+                {
+                    action = "ozstrips_bridge",
+                    found = _departureFrequency != null,
+                    assembly = type.Assembly.GetName().ToString(),
+                    // None means no departure is ever handed off here.
+                    autofill_files = DepartureRules.FileCount()
+                });
         }
         catch (Exception ex)
         {

@@ -1068,7 +1068,12 @@ public class FdrSync
     // update came from one of its own sectors (authority_sector). Once the chosen controller
     // reports, its sector is on the record and this client stops; at worst two clients report for
     // one scan interval.
-    static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(30);
+    //
+    // Longer than a record can look old for while it is being kept up: this client's copy is up to
+    // 25 seconds old (FdrResumeActivation's scan, and the list it reuses) and an update is due every
+    // 5 to 15. At 30 seconds, most takeovers were of flights 31 to 34 seconds old that their
+    // controller was still reporting.
+    static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(40);
     // A snapshot older than this says nothing about now, and no takeover is based on it.
     static readonly TimeSpan SnapshotUsableFor = TimeSpan.FromSeconds(60);
     readonly HashSet<string> _standingIn = new(StringComparer.OrdinalIgnoreCase);

@@ -4,6 +4,38 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Added
+
+- **Departures are offered straight to the controller who works them next.** Before a flight takes
+  off, OzServer settles who that is - from the departure frequency on its OzStrips strip, or the
+  aerodrome's autofill rules - and every controller's vatSys is told the same. As it gets airborne it
+  is offered to them alone: with SY_APP and SY_DEP both online, a departure on SY_DEP's frequency goes
+  to SY_DEP, and SY_APP has nothing to accept or pass on. The next controller needs this version too;
+  if they don't have it, the departure goes where vatSys sends it, and is handed on once accepted.
+  Once a flight plan is activated, vatSys lets only that next controller change it.
+
+### Changed
+
+- **Much less data is used.** What the plugin sends and receives is compressed, the sector check it
+  makes every 3 seconds is answered with nothing when nothing has changed, and the list of flights is
+  read when a label or handoff changes rather than every time an aircraft moves. Labels and sectors
+  update as quickly as before.
+- **Fewer controllers report the same aircraft.** Your plugin now waits 40 seconds, not 30, before
+  reporting an untracked flight in another controller's place. Most of those flights were still being
+  reported by their own controller.
+
+### Fixed
+
+- **Reconnecting no longer hands off flights that left long ago.** After a reconnect, a flight
+  already on its way could be taken for a new departure and handed to the departures controller of
+  the aerodrome it had left. Only a flight that takes off while you are connected is handed off now.
+- **Departures you accept are handed on.** vatSys offers you a departure as it gets airborne, and it
+  is yours once you accept it. OzServer looked only at the moment of take-off, before you could have
+  accepted, so it never handed one on. It now waits for you to accept, for as long as vatSys keeps
+  offering.
+
 ## [0.4.3] - 2026-12-26
 
 ### Changed
