@@ -162,6 +162,7 @@ public class SectorTagHandoff
         _tracker = tracker;
         _fdrSync = fdrSync;
         _tracker.OwnershipChanged += (_, diff) => RunOnUiThread(() => OnOwnershipChanged(diff));
+        _tracker.SectorsLeavingMmi += sectors => KeepTagsOffLostSectors(sectors.Select(s => new SectorTransfer(s, null)).ToList());
         _confirmTimer = new System.Threading.Timer(_ => RunOnUiThread(ReassertConfirmations), null, ConfirmationInterval, ConfirmationInterval);
         _deferredHandoffTimer = new System.Threading.Timer(
             _ => RunOnUiThread(() =>
@@ -193,7 +194,7 @@ public class SectorTagHandoff
     // is put back. PendingSectorGhosts reasserts its preview state for the same reason.
     void ReassertConfirmations()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<KeyValuePair<string, PendingConfirmation>> toCheck;
@@ -249,7 +250,7 @@ public class SectorTagHandoff
     // is this one therefore cannot be dropped by a sector leaving the list.
     static SectorsVolumes.Sector? OwnAnchor()
     {
-        var callsign = Network.Me?.Callsign;
+        var callsign = PositionCallsign.Own;
         return string.IsNullOrEmpty(callsign)
             ? null
             : MMI.SectorsControlled.ToList().FirstOrDefault(s => string.Equals(s.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
@@ -264,9 +265,10 @@ public class SectorTagHandoff
     // left. The aircraft are dropped to nobody, with no handoff. OzServer still has this controller
     // owning the airspace and puts the sectors back, but the tracking is gone.
     //
-    // vatSys cannot be stopped from removing the sectors, but the removal can be made to miss the
-    // aircraft: a tag pointed at this session's own login sector (OwnAnchor) is not in the set that
-    // leaves, so it stays tracked and under this controller's jurisdiction until it is handed over
+    // ArrivalSectorGuard stops that removal for sectors held on OzServer. This is the fallback for a
+    // vatSys it cannot be applied to: the removal can be made to miss the aircraft, because a tag
+    // pointed at this session's own login sector (OwnAnchor) is not in the set that leaves, so it
+    // stays tracked and under this controller's jurisdiction until it is handed over
     // properly.
     //
     // Runs synchronously on whatever thread raised OnlineATCChanged rather than on the UI thread,
@@ -279,7 +281,7 @@ public class SectorTagHandoff
     // for tags at risk.
     void ProtectTagsFromArrivals()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         try
@@ -357,7 +359,7 @@ public class SectorTagHandoff
 
     void OnOwnershipChanged(SectorOwnershipDiff diff)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // One handoff per aircraft for the whole change, however many of the lost sectors it is in:
@@ -433,9 +435,11 @@ public class SectorTagHandoff
     //
     // Runs inside OzServerOwnershipTracker.ReconcileMmiWithOwned's OwnershipChanged, on the UI
     // thread, before that method removes the lost sectors from MMI.
+    // Also for sectors the tracker takes off the scope with no change of ownership
+    // (OzServerOwnershipTracker.DropUnownedCoveredFromMmi).
     void KeepTagsOffLostSectors(List<SectorTransfer> lost)
     {
-        if (OzServerMode.Disabled || lost.Count == 0)
+        if (OzServerMode.FlightFeaturesOff || lost.Count == 0)
             return;
 
         // Nothing to point them at: the login sector is not in MMI.SectorsControlled (around a
@@ -496,7 +500,7 @@ public class SectorTagHandoff
                 continue;
 
             var controlledFromIt = fdr.ControllingSector != null && fdr.ControllingSector.Equals(transfer.Sector);
-            if (!controlledFromIt && SectorLocator.Resolve(fdr, new[] { transfer.Sector }) == null)
+            if (!controlledFromIt && !SectorLocator.GoesWith(fdr, transfer.Sector))
                 continue;
 
             if (anchor != null && !anchor.Equals(transfer.Sector))
@@ -533,7 +537,7 @@ public class SectorTagHandoff
     // ownership change (see OnOwnershipChanged); they are never handed a second time.
     void GiveAway(SectorTransfer transfer, HashSet<string> handedOver)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // Released to nobody: there is no one to hand the aircraft to, and they are left as they
@@ -551,8 +555,7 @@ public class SectorTagHandoff
 
         // The sector to hand to is the new owner's own, not the one that changed hands: vatSys
         // addresses a handoff to a sector, and it has to be one that controller is working.
-        var toSector = SectorsVolumes.Sectors.FirstOrDefault(s =>
-            string.Equals(s.Callsign, toCallsign, StringComparison.OrdinalIgnoreCase));
+        var toSector = PositionCallsign.SectorOf(toCallsign);
 
         if (toSector == null)
         {
@@ -568,8 +571,9 @@ public class SectorTagHandoff
             if (string.IsNullOrEmpty(fdr.Callsign) || !fdr.IsTrackedByMe)
                 continue;
 
-            // Inside the sector that changed hands, by live radar position.
-            if (SectorLocator.Resolve(fdr, new[] { transfer.Sector }) == null)
+            // Inside the sector that changed hands: by live radar position, or for a flight plan
+            // with no radar return, as SectorLocator.GoesWith judges it.
+            if (!SectorLocator.GoesWith(fdr, transfer.Sector))
                 continue;
 
             // Handed over already - by another of the sectors lost in this change, or by an earlier
@@ -683,7 +687,7 @@ public class SectorTagHandoff
     // OnFdrUpdate: the wait is for the new owner to appear online, which no FDR update signals.
     void RetryDeferredHandoffs()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         List<KeyValuePair<string, DeferredHandoff>> toCheck;
@@ -746,7 +750,7 @@ public class SectorTagHandoff
             // on. Sent regardless, the tag would go to a controller who no longer holds the airspace.
             // It stays tracked here instead, on the sector GiveAway left it on.
             var owner = _tracker.OwnerOf(entry.Value.Sector)?.Callsign;
-            if (!string.Equals(owner, toSector.Callsign, StringComparison.OrdinalIgnoreCase))
+            if (!PositionCallsign.Same(owner, toSector.Callsign))
             {
                 lock (_lock)
                     _deferred.Remove(callsign);
@@ -785,7 +789,7 @@ public class SectorTagHandoff
     // The taking side. Accepts an incoming handoff silently when it belongs to a transfer.
     void TryAcceptTransfer(FDP2.FDR fdr)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         if (string.IsNullOrEmpty(fdr.Callsign))
@@ -819,7 +823,7 @@ public class SectorTagHandoff
             _incoming.RemoveAll(pending => pending.Until < DateTime.UtcNow);
 
             var geometryMatches = _incoming
-                .Where(pending => SectorLocator.Resolve(fdr, new[] { pending.Sector }) != null)
+                .Where(pending => SectorLocator.GoesWith(fdr, pending.Sector))
                 .ToList();
 
             // Deliberately requires a positive identity match: the sender has to be the controller
@@ -946,7 +950,7 @@ public class SectorTagHandoff
 
     void RequestOwnershipCatchUp()
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         lock (_lock)
@@ -963,7 +967,7 @@ public class SectorTagHandoff
     // The accept itself, separate so TryAcceptTransfer's in-flight guard can wrap it.
     void AcceptTransfer(FDP2.FDR fdr, PendingTransfer match, string? from)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         // Resolved against what this session holds now rather than assuming the transferred

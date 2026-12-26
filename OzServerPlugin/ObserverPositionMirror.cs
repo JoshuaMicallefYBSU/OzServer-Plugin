@@ -77,7 +77,7 @@ public class ObserverPositionMirror
 
         var mirrored = SectorsVolumes.Sectors
             .Where(sector => _tracker.ControlledByOthers.TryGetValue(sector.Name, out var owner)
-                             && string.Equals(owner.Callsign, position, StringComparison.OrdinalIgnoreCase))
+                             && PositionCallsign.Same(owner.Callsign, position))
             .ToList();
 
         // Written only when it differs: MMI.SetControlledSectors raises SectorsControlledChanged

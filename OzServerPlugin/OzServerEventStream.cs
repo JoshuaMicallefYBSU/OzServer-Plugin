@@ -169,7 +169,9 @@ public sealed class OzServerEventStream : IDisposable
 
     async Task ConsumeAsync(string server, CancellationToken token)
     {
-        var url = $"{OzServerSettings.BaseUrl}/api/v1/events?server={Uri.EscapeDataString(server)}";
+        // view=plugin: only signals this plugin acts on, each once. A plugin that does not say so is
+        // sent every "fdr" a second time, for versions that forgot one arriving too soon after a read.
+        var url = $"{OzServerSettings.BaseUrl}/api/v1/events?server={Uri.EscapeDataString(server)}&view=plugin";
 
         // ResponseHeadersRead is required: the default buffers the whole response before
         // returning, and this response never ends.

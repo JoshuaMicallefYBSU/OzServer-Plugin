@@ -82,6 +82,15 @@ public static class LabelStateRestore
             applied.Add($"deviation right {otdRight}");
         }
 
+        // The SAR time, under the same rule again: a sector change takes the previous controller's
+        // as it stands, none included; a reconnect or pickup fills it in only where there is none.
+        if (SarTimeText.TryParse(stored.SarTime, out var sarTime) && fdr.SarTime != sarTime
+            && (replaceCfl || fdr.SarTime == SarTimeText.None))
+        {
+            fdr.SarTime = sarTime;
+            applied.Add(sarTime == SarTimeText.None ? "SAR time cleared" : $"SAR time {sarTime:HHmm}");
+        }
+
         if (includeCPrompt && stored.CPrompt is { } cPrompt)
         {
             if (MMI.FindTrack(fdr) is { } track)
@@ -103,6 +112,10 @@ public static class LabelStateRestore
                 applied.Add("C on (once the track appears)");
             }
         }
+
+        // Times over passed waypoints, estimates and holds - see RouteTimesRestore.
+        if (stored.RoutePoints is { Count: > 0 } points && RouteTimesRestore.Apply(fdr, points) is { } times)
+            applied.Add(times);
 
         return applied.Count > 0 ? string.Join(", ", applied) : null;
     }
@@ -132,8 +145,35 @@ public static class LabelStateRestore
     public static void ForgetAllPending() => PendingCPrompt.Clear();
 }
 
+// FDR.SarTime as OzServer carries it (OzServerFdrUpdateDto.SarTime): UTC text to the second, or ""
+// for none, which vatSys holds as DateTime.MaxValue (as it does an unset ATD or ETD).
+public static class SarTimeText
+{
+    public static readonly DateTime None = DateTime.MaxValue;
+
+    const string Format = "yyyy-MM-ddTHH:mm:ssZ";
+
+    public static string From(DateTime sarTime) =>
+        sarTime == None ? "" : sarTime.ToString(Format, System.Globalization.CultureInfo.InvariantCulture);
+
+    // False for null or anything unreadable: nothing is stated.
+    public static bool TryParse(string? text, out DateTime sarTime)
+    {
+        sarTime = None;
+        if (text == null)
+            return false;
+        if (text.Length == 0)
+            return true;
+
+        // vatSys keeps its times in UTC.
+        return DateTime.TryParseExact(text, Format, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+            out sarTime);
+    }
+}
+
 // Shows every controller the label the tracking controller has put on a tag: the cleared level,
-// the scratchpad, global ops and off-track deviations. Not the "C", which stays the tracking
+// the scratchpad, global ops, off-track deviations and the SAR time. Not the "C", which stays the tracking
 // controller's own (see ApplyOne).
 //
 // vatSys shares the first three only live, from whoever is tracking the tag to whoever is connected
@@ -148,8 +188,10 @@ public static class LabelStateRestore
 // network as this controller's own.
 public sealed class LabelStateMirror
 {
-    // A signal is a hint: FDR pushes arrive several a second across all controllers, and each
-    // would otherwise fetch the whole set. The timer covers a signal that never arrives.
+    // A signal is a hint: several can arrive together, and each would otherwise fetch the whole set.
+    // One that comes sooner than this after the last read is answered once the interval is up, not
+    // forgotten: the server signals only when something on a label has changed, so another may not
+    // follow for a while. The timer covers a signal that never arrives.
     static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(3);
     static readonly TimeSpan FallbackInterval = TimeSpan.FromSeconds(15);
 
@@ -167,22 +209,33 @@ public sealed class LabelStateMirror
         public string? GlobalOpData;
         public int? OtdLeft;
         public int? OtdRight;
+        public string? SarTime;
     }
 
     readonly OzServerApiClient _api = new();
     readonly System.Threading.Timer _timer;
     readonly Dictionary<string, Applied> _applied = new(StringComparer.OrdinalIgnoreCase);
+    readonly System.Threading.Timer _deferred;
     int _running;
+    // 1 while a signal is waiting for _deferred.
+    int _signalWaiting;
     DateTime _lastRun = DateTime.MinValue;
 
     public LabelStateMirror()
     {
+        MemoryBreakdown.Track("LabelStateMirror.applied", () => _applied.Count);
+
+        _deferred = new System.Threading.Timer(_ =>
+        {
+            Interlocked.Exchange(ref _signalWaiting, 0);
+            OnSignal();
+        }, null, System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
         _timer = new System.Threading.Timer(_ => _ = RefreshAsync(), null, FallbackInterval, FallbackInterval);
 
         OzServerEventStream.Shared.EventReceived += name =>
         {
             if (name == "fdr")
-                _ = RefreshAsync();
+                OnSignal();
         };
 
         Network.Disconnected += (_, _) =>
@@ -192,9 +245,30 @@ public sealed class LabelStateMirror
         };
     }
 
+    // Reads now if it may, or as soon as it may: MinInterval after the last read began, and not while
+    // one is still going, whose answer may be from before the change.
+    void OnSignal()
+    {
+        var wait = MinInterval - (DateTime.UtcNow - _lastRun);
+        if (wait <= TimeSpan.Zero && Volatile.Read(ref _running) == 0)
+        {
+            _ = RefreshAsync();
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _signalWaiting, 1, 0) != 0)
+            return;
+        // Never beyond MinInterval, should this PC's clock have been put back since the last read.
+        if (wait > MinInterval)
+            wait = MinInterval;
+        _deferred.Change(wait > SignalRetry ? wait : SignalRetry, System.Threading.Timeout.InfiniteTimeSpan);
+    }
+
+    static readonly TimeSpan SignalRetry = TimeSpan.FromMilliseconds(250);
+
     async Task RefreshAsync()
     {
-        if (OzServerMode.Disabled || !Network.IsConnected || NetworkServer.Current == null)
+        if (OzServerMode.FlightFeaturesOff || !Network.IsConnected || NetworkServer.Current == null)
             return;
         if (DateTime.UtcNow - _lastRun < MinInterval)
             return;
@@ -219,7 +293,7 @@ public sealed class LabelStateMirror
 
     void Apply(List<OzServerFdrRecordDto> records)
     {
-        if (OzServerMode.Disabled)
+        if (OzServerMode.FlightFeaturesOff)
             return;
 
         var fdrs = FDP2.GetFDRs
@@ -295,10 +369,18 @@ public sealed class LabelStateMirror
                     changed = true;
                 }
             }
-            else if (last.CflSeen)
+            else if (last.CflSeen && (fdr.CFLUpper != -1 || fdr.CFLLower != -1))
             {
-                // What vatSys itself does on being told a level was cleared (a TempAlt of 0).
-                FDP2.SetCFL(fdr, -1, fdr.RFL, fdr.CFLVisual, false);
+                // No cleared level, as the level menu's NONE leaves it (CFLMenu: SetCFL -1, -1) and
+                // as vatSys shows it on every other scope, which are sent that -1.
+                //
+                // Not the RFL. That is what vatSys does with a TempAlt of 0, but 0 is what it sends
+                // for a cleared level equal to the RFL (Network.SendCFL), not for none - and such a
+                // level reaches the record as a level. Set to the RFL, OCI325 showed 360 on final
+                // into YMML seconds after approach took its level off; and where the tag is tracked
+                // outside OzServer, FdrSync.FillOutsideLabel then reported that 360 as the tracking
+                // controller's own, so the record held it too.
+                FDP2.SetCFL(fdr, -1, -1, fdr.CFLVisual, false);
                 changed = true;
             }
             last.CflLower = record.CflLower;
@@ -345,6 +427,18 @@ public sealed class LabelStateMirror
                 changed = true;
             }
             last.OtdRight = otdRight;
+        }
+
+        // The SAR time, "" for none. Written on first sight only if OzServer has one, as above.
+        if (record.SarTime != null && record.SarTime != last.SarTime
+            && SarTimeText.TryParse(record.SarTime, out var sarTime))
+        {
+            if ((last.SarTime != null || sarTime != SarTimeText.None) && fdr.SarTime != sarTime)
+            {
+                fdr.SarTime = sarTime;
+                changed = true;
+            }
+            last.SarTime = record.SarTime;
         }
 
         // The C is deliberately not shown here: it is the tracking controller's own working mark,

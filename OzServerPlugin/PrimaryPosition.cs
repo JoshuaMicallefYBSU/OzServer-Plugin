@@ -48,12 +48,59 @@ public static class PrimaryPosition
     // deep.
     const int MaxDepth = 8;
 
+    // A pass over every controller online asks for the same positions again and again: each
+    // controller's position, then, for each sector in it, every other controller's position to see
+    // what is staffed. ExternalControl does that every 15 seconds, and with C controllers online it
+    // came to about C x C x sectors-per-position walks of Positions.xml - tens of megabytes of
+    // short-lived lists a pass on a busy night. Inside OnePass each position is worked out once.
+    //
+    // Per thread, and only for as long as the scope is open: an answer depends on who is online,
+    // so it is good for one pass and no longer.
+    [ThreadStatic]
+    static Dictionary<string, List<SectorsVolumes.Sector>>? _pass;
+
+    public static IDisposable OnePass()
+    {
+        if (_pass != null)
+            return NoScope.Instance; // already inside one
+        _pass = new Dictionary<string, List<SectorsVolumes.Sector>>(StringComparer.Ordinal);
+        return new PassScope();
+    }
+
+    sealed class PassScope : IDisposable
+    {
+        public void Dispose() => _pass = null;
+    }
+
+    sealed class NoScope : IDisposable
+    {
+        public static readonly NoScope Instance = new();
+        public void Dispose()
+        {
+        }
+    }
+
     public static List<SectorsVolumes.Sector> DefaultSectorsFor(string? callsign)
     {
-        if (string.IsNullOrEmpty(callsign))
+        var pass = _pass;
+        if (pass == null || string.IsNullOrEmpty(callsign))
+            return ComputeDefaultSectorsFor(callsign);
+
+        if (!pass.TryGetValue(callsign!, out var known))
+            pass[callsign!] = known = ComputeDefaultSectorsFor(callsign);
+        // A copy: callers have always been handed a list of their own.
+        return new List<SectorsVolumes.Sector>(known);
+    }
+
+    static List<SectorsVolumes.Sector> ComputeDefaultSectorsFor(string? callsign)
+    {
+        // An instructor holds nothing by position - see PositionCallsign.IsInstructor.
+        if (string.IsNullOrEmpty(callsign) || PositionCallsign.IsInstructor(callsign))
             return new List<SectorsVolumes.Sector>();
 
-        var own = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == callsign);
+        // ML__APP and an instructor's ML_I_APP are ML_APP's - see PositionCallsign.
+        var position = PositionCallsign.Resolve(callsign);
+        var own = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == position);
         if (own == null)
             return new List<SectorsVolumes.Sector>();
 
@@ -64,21 +111,24 @@ public static class PrimaryPosition
         if (group == null)
             return new List<SectorsVolumes.Sector> { own };
 
-        var online = OnlineRealAtcs();
+        // Instructors do not staff the position they sit on (PositionCallsign.IsInstructor): with
+        // only SY_I_APP online, SY_APP's group is still the enroute controller's top-down cover.
+        var online = OnlineRealAtcs().Where(atc => !PositionCallsign.IsInstructor(atc.Callsign)).ToList();
 
         // This session is online too, but vatSys's list holds only the other controllers. Working
         // out somebody else's position without it gave them the member this controller is logged
         // on as: from ML_APP's own client Benalla's position still held MAE, so a reconnecting
         // ML_APP left every tag in MAE alone as "Benalla's" (TagResumeRecovery).
-        var me = OwnControllerCallsign(callsign);
+        var ownController = OwnControllerCallsign(callsign);
+        var me = PositionCallsign.IsInstructor(ownController) ? null : PositionCallsign.Resolve(ownController);
 
         return group
             // Someone else logged on directly as a member keeps it. A member sharing the callsign
             // being computed is always kept: members often carry their primary's callsign, and the
             // controller logging on is online under it themselves, so an unqualified "is anyone
             // online as this" check would strip them of their own group.
-            .Where(member => string.Equals(member.Callsign, callsign, StringComparison.OrdinalIgnoreCase)
-                             || !(online.Any(atc => string.Equals(atc.Callsign, member.Callsign,
+            .Where(member => string.Equals(member.Callsign, position, StringComparison.OrdinalIgnoreCase)
+                             || !(online.Any(atc => string.Equals(PositionCallsign.Resolve(atc.Callsign), member.Callsign,
                                                                   StringComparison.OrdinalIgnoreCase))
                                   || string.Equals(member.Callsign, me, StringComparison.OrdinalIgnoreCase)))
             .ToList();
@@ -215,6 +265,17 @@ public static class PrimaryPosition
         staffed.Remove(sector.Name);
 
         return staffed.ToList();
+    }
+
+    // Another of `held` whose group takes in `sector` - the primary it is worked under - or null.
+    // The topmost, when several are: ASP over BKE, not a middle level between them.
+    public static SectorsVolumes.Sector? HeldCover(SectorsVolumes.Sector sector, IEnumerable<SectorsVolumes.Sector> held)
+    {
+        var covers = held
+            .Where(h => h != null && !h.IsDummy && !h.Equals(sector) && CoveredBy(h).Any(c => c.Equals(sector)))
+            .ToList();
+        return covers.FirstOrDefault(c => !covers.Any(other => !other.Equals(c) && CoveredBy(other).Any(x => x.Equals(c))))
+               ?? covers.FirstOrDefault();
     }
 
     // Everything a claim for this sector expands to on the backend: the sector plus its
@@ -358,6 +419,11 @@ public static class PrimaryPosition
         sector?.Callsign is { Length: > 0 } callsign
         && (callsign.EndsWith("_APP", StringComparison.OrdinalIgnoreCase)
             || callsign.EndsWith("_DEP", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsEnrouteSector(SectorsVolumes.Sector? sector) =>
+        sector?.Callsign is { Length: > 0 } callsign
+        && (callsign.EndsWith("_CTR", StringComparison.OrdinalIgnoreCase)
+            || callsign.EndsWith("_FSS", StringComparison.OrdinalIgnoreCase));
 
     // A callsign of the form vatSys's IsRealATC accepts as a controller position.
     public static bool IsControllerCallsign(string? callsign) =>

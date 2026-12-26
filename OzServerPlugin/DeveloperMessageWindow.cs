@@ -15,9 +15,14 @@ public class DeveloperMessageWindow : SectorMessageWindow
         Name = nameof(DeveloperMessageWindow);
 
         if (message.AllowReply)
-            AddButtonRow(CreateButton("Reply", () => ReplyRequested?.Invoke()), CreateButton("OK", Close));
+        {
+            AddButton("Reply", () => ReplyRequested?.Invoke());
+            AddButton("OK", Close);
+        }
         else
-            AddButtonRow(CreateButton("OK", Close));
+        {
+            AddButton("OK", Close);
+        }
     }
 
     static string Format(OzServerDeveloperMessageDto message)

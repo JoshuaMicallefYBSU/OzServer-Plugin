@@ -26,7 +26,9 @@ namespace OzServerPlugin;
 public class AfvSectorClaimer
 {
     readonly OzServerOwnershipTracker _tracker;
-    readonly HashSet<VSCSFrequency> _subscribed = new();
+    // Each line listened to, with whether it was receiving or transmitting when last seen - what
+    // tells a line going idle from one that was idle all along (see HandleLineEvent).
+    readonly Dictionary<VSCSFrequency, bool> _subscribed = new();
     // Network.Me.Callsign when Init() last granted a position. VSCSFrequenciesChanged fires both
     // for a position change and for a line added or removed while working the same position, and
     // only the former re-baselines - see the handler.
@@ -63,6 +65,29 @@ public class AfvSectorClaimer
     readonly HashSet<string> _transmitToRestore = new(StringComparer.OrdinalIgnoreCase);
     int _transmitRestoreAttemptsLeft;
 
+    // What the reconnect recalled, for the log line once the restore is over (LogPanelAfterRestore).
+    readonly List<string> _recalled = new();
+
+    // The logon position's line goes back on Transmit before any other a reconnect restores. vatSys
+    // sends its transmitting lines to the network in the order it is given them, and the first is
+    // the primary frequency pilots see - in vPilot, and on the network's maps, which also read the
+    // extensions against it. ML-GUN_CTR reconnected and came back with ARL as its primary, ARL's line
+    // having been put back first. The others wait for it (WaitsForOwnLine), at most
+    // OwnLineFirstWait once vatSys is ready to transmit.
+    static readonly TimeSpan OwnLineFirstWait = TimeSpan.FromSeconds(15);
+    DateTime? _readyToTransmitAt;
+    bool _loggedOwnLineWait;
+
+    // Set for the restore's last pass, when its attempts have run out: whatever was held for the
+    // logon line goes on regardless, rather than being dropped with the restore. Attempts count from
+    // the connect, and a slow validation can leave fewer than OwnLineFirstWait of them.
+    bool _ownLineWaitOver;
+
+    // Keeps the memory from ageing out under a controller who leaves the panel alone - see
+    // VscsTransmitMemory.Touch.
+    static readonly TimeSpan MemoryTouchInterval = TimeSpan.FromMinutes(1);
+    readonly System.Threading.Timer _memoryTouchTimer;
+
     public AfvSectorClaimer(OzServerOwnershipTracker tracker)
     {
         _tracker = tracker;
@@ -78,7 +103,11 @@ public class AfvSectorClaimer
         });
         // A list left over from an ended session must not be applied to whatever position this
         // client connects as next.
-        Network.Disconnected += (_, _) => RunOnUiThread(StopTransmitRestore);
+        Network.Disconnected += (_, _) => RunOnUiThread(() =>
+        {
+            StopTransmitRestore();
+            _recalled.Clear();
+        });
         // Re-baselines through Init() only when the primary callsign has changed since Init() last
         // ran, i.e. for a position change. Init() resets MMI.SectorsControlled to the position's
         // defaults, which for a line added mid-session would take every extension off the scope
@@ -96,6 +125,10 @@ public class AfvSectorClaimer
             _ => RunOnUiThread(RetryInit), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
         _transmitRestoreTimer = new System.Threading.Timer(
             _ => RunOnUiThread(RetryTransmitRestore), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+        _memoryTouchTimer = new System.Threading.Timer(
+            _ => RunOnUiThread(TouchMemory), null, MemoryTouchInterval, MemoryTouchInterval);
+        VscsLines.AwaitingRestore = name => _transmitToRestore.Contains(name);
+        VscsLines.WaitsForPrimary = WaitsForOwnLine;
         ResubscribeTransmitChanged();
     }
 
@@ -152,6 +185,18 @@ public class AfvSectorClaimer
             return;
         }
 
+        // An instructor is granted nothing on logging on (PositionCallsign.IsInstructor). Settled
+        // straight away rather than retried until Init gives up, so what they take from the Sectors
+        // window syncs at once.
+        if (PositionCallsign.OwnIsInstructor)
+        {
+            ActionLog.Log("Primary", $"{Network.Callsign} is an instructor's connection - no sectors granted on logon; take or request them from the Sectors window",
+                new { action = "instructor_no_logon_grant", own_callsign = Network.Callsign });
+            StopInitRetries();
+            _tracker.LogonGrantSettled();
+            return;
+        }
+
         // Settled on success (after MMI.SetControlledSectors, so the claim starts from the grant)
         // and on giving up, so a session Init cannot grant anything to still syncs what the
         // controller sets by hand - see OzServerOwnershipTracker._awaitingLogonGrant.
@@ -172,37 +217,75 @@ public class AfvSectorClaimer
     void ResubscribeTransmitChanged()
     {
         var current = Audio.VSCSFrequencies;
+        var cameOnUnseen = false;
 
-        foreach (var freq in _subscribed.Except(current).ToList())
+        foreach (var freq in _subscribed.Keys.Except(current).ToList())
         {
             freq.TransmitChanged -= OnLineStateChanged;
             freq.ReceiveChanged -= OnReceiveChanged;
             _subscribed.Remove(freq);
         }
 
-        foreach (var freq in current.Except(_subscribed))
+        foreach (var freq in current.Except(_subscribed.Keys).ToList())
         {
             freq.TransmitChanged += OnLineStateChanged;
             freq.ReceiveChanged += OnReceiveChanged;
-            _subscribed.Add(freq);
+            _subscribed[freq] = freq.Transmit || freq.Receive;
+            cameOnUnseen |= freq.Transmit;
         }
+
+        // VscsLines switches a line on inside the event that announces it, before this has
+        // subscribed to it, so no TransmitChanged of it was seen and it was never remembered.
+        if (cameOnUnseen && !OzServerMode.Disabled)
+            VscsTransmitMemory.Remember(_transmitToRestore);
     }
 
-    // ReceiveChanged matters only for the line going idle - see OnLineStateChanged. A Transmit press
-    // raises it too, after TransmitChanged has handled the press, and running the claim again would
-    // repeat anything it shows (a transmit prompt is de-duplicated, the FMP "cannot assume" notice
-    // is not).
-    void OnReceiveChanged(object? sender, EventArgs e)
+    static void TouchMemory()
     {
-        if (sender is VSCSFrequency { Transmit: false, Receive: false })
-            OnLineStateChanged(sender, e);
+        if (!OzServerMode.Disabled && Network.IsConnected && !NetworkIdentity.IsObserver)
+            VscsTransmitMemory.Touch();
     }
 
     // What the two handlers do, contained: vatSys raises these events from inside its own VSCS click
     // handling (VSCSControlDX.Execute), where an exception would leave the panel locked out and end
     // the process.
+    void OnReceiveChanged(object? sender, EventArgs e) =>
+        UiThread.Guard(() => HandleLineEvent(sender, fromReceive: true))();
+
     void OnLineStateChanged(object? sender, EventArgs e) =>
-        UiThread.Guard(() => HandleLineStateChanged(sender))();
+        UiThread.Guard(() => HandleLineEvent(sender, fromReceive: false))();
+
+    // Decides which of a line's events are a change worth acting on.
+    //
+    // ReceiveChanged matters only for the line going idle - see HandleLineStateChanged. A Transmit
+    // press raises it too, after TransmitChanged has handled the press, and running the claim again
+    // would repeat anything it shows (a transmit prompt is de-duplicated, the FMP "cannot assume"
+    // notice is not).
+    //
+    // A line that was idle and still is has not gone idle. A held TMA sub-sector's line sits on the
+    // panel idle (VscsLines.KeepsOwnLine), and pressing Receive on it writes Transmit = false first -
+    // with both flags off, as they were. Read as the controller leaving the frequency, that press
+    // would release the sector they are about to listen on.
+    void HandleLineEvent(object? sender, bool fromReceive)
+    {
+        if (sender is VSCSFrequency line)
+        {
+            var active = line.Transmit || line.Receive;
+            // A line not listened to through ResubscribeTransmitChanged is taken as having been
+            // active, which is how every line was read before this was tracked.
+            var wasActive = !_subscribed.TryGetValue(line, out var was) || was;
+            if (_subscribed.ContainsKey(line))
+                _subscribed[line] = active;
+
+            if (fromReceive && active)
+                return;
+
+            if (!active && !wasActive)
+                return;
+        }
+
+        HandleLineStateChanged(sender);
+    }
 
     // Both events, because Idle and Receive cannot be told apart from TransmitChanged alone.
     // vatSys's VSCS buttons (VSCSControlDX, VSCS_Button_Freq_*) set the two flags in a fixed order:
@@ -230,7 +313,7 @@ public class AfvSectorClaimer
 
         // After CheckActive, so what is written is the state the press has settled into. Saved on
         // every change rather than on disconnect - see VscsTransmitMemory.
-        VscsTransmitMemory.Remember();
+        VscsTransmitMemory.Remember(_transmitToRestore);
     }
 
     // Starts putting back the frequencies this callsign was transmitting on before it dropped.
@@ -247,8 +330,15 @@ public class AfvSectorClaimer
         // Read once, at connect. Re-reading it on every attempt would pick up the memory this
         // session is itself writing (OnLineStateChanged saves on every change), so a restore the
         // controller undid would keep coming back.
-        foreach (var line in VscsTransmitMemory.Recall(Network.Me?.Callsign))
+        //
+        // By Network.Callsign, which is correct at once: Network.Me can still be null just after
+        // Connected, and the memory would then be passed over for the whole session.
+        _recalled.Clear();
+        foreach (var line in VscsTransmitMemory.Recall(Network.Callsign))
+        {
             _transmitToRestore.Add(line);
+            _recalled.Add(line);
+        }
 
         if (_transmitToRestore.Count == 0)
             return;
@@ -259,8 +349,88 @@ public class AfvSectorClaimer
 
     void StopTransmitRestore()
     {
+        var held = _transmitToRestore.Count > 0;
         _transmitToRestore.Clear();
+        _readyToTransmitAt = null;
+        _loggedOwnLineWait = false;
+        _ownLineWaitOver = false;
         _transmitRestoreTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+        // Lines VscsLines held back for the logon line (WaitsForOwnLine) go on now.
+        if (held)
+            VscsLines.ApplyPendingNow();
+    }
+
+    static bool IsOwnLine(string? name) =>
+        !string.IsNullOrEmpty(name)
+        && string.Equals(name, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase);
+
+    // Whether the line `name` must stay off Transmit for now, so the logon position's line comes on
+    // first and is the primary frequency - see OwnLineFirstWait. Only during a reconnect's restore,
+    // and only while the logon line is one it has yet to put back: a controller who was not on their
+    // own frequency before the drop is not put on it, and nothing waits for it.
+    bool WaitsForOwnLine(string name)
+    {
+        if (IsOwnLine(name) || _ownLineWaitOver)
+            return false;
+
+        var own = PositionCallsign.OwnConnection;
+        if (own is not { Length: > 0 } || !_transmitToRestore.Contains(own))
+            return false;
+
+        var ownLine = Audio.VSCSFrequencies.FirstOrDefault(f => IsOwnLine(f.Name));
+        if (ownLine is { Transmit: true })
+            return false;
+
+        // Somebody else picked the position up while this controller was away: it will not come
+        // back to them, and nothing waits for it.
+        var ownSector = SectorsVolumes.Sectors.FirstOrDefault(s => string.Equals(s.Callsign, own, StringComparison.OrdinalIgnoreCase));
+        if (ownSector != null && _tracker.ControlledByOthers.ContainsKey(ownSector.Name))
+            return false;
+
+        // Counted from when vatSys could put any line on Transmit: until then nothing goes on, the
+        // logon line included, so the wait would only use itself up.
+        if (Network.ValidATC && Audio.IsAFVConnected)
+        {
+            _readyToTransmitAt ??= DateTime.UtcNow;
+            if (DateTime.UtcNow - _readyToTransmitAt > OwnLineFirstWait)
+                return false;
+        }
+
+        if (!_loggedOwnLineWait)
+        {
+            _loggedOwnLineWait = true;
+            ActionLog.Log("Primary", $"Putting {own} back on transmit before the other lines, so it is the primary frequency", new
+            {
+                action = "vscs_restore_own_line_first",
+                own_line = own,
+                waiting = _transmitToRestore.Where(n => !IsOwnLine(n)).ToArray()
+            });
+        }
+
+        return true;
+    }
+
+    // Each line with its state and transceiver count: a line with none is dead (VscsLines.IsDead).
+    static string[] PanelState() => Audio.VSCSFrequencies
+        .Select(f => $"{f.Name}:{(f.Transmit ? "TX" : f.Receive ? "RX" : "idle")}/{VscsLines.TransceiverCount(f)?.ToString() ?? "?"}")
+        .ToArray();
+
+    // What the panel looks like once the restore is over, so a frequency missing after a reconnect
+    // can be explained from the log.
+    void LogPanelAfterRestore()
+    {
+        if (OzServerMode.Disabled || !Network.IsConnected || _recalled.Count == 0)
+            return;
+
+        ActionLog.Log("Primary", $"VSCS after reconnecting: {string.Join(", ", PanelState())}", new
+        {
+            action = "vscs_after_restore",
+            recalled = _recalled.ToArray(),
+            on_panel = PanelState(),
+            valid_atc = Network.ValidATC,
+            afv_connected = Audio.IsAFVConnected
+        });
     }
 
     void RetryTransmitRestore()
@@ -278,20 +448,41 @@ public class AfvSectorClaimer
 
         if (_transmitToRestore.Count == 0 || --_transmitRestoreAttemptsLeft <= 0)
         {
-            // Whatever is left was not this controller's to take back - a sector somebody else
-            // picked up while they were away, or a line the panel no longer has. Logged, so a
+            // Out of attempts with lines still held for the logon line: one last pass puts them on
+            // without it (see _ownLineWaitOver), so they are not lost with the restore.
+            if (_transmitToRestore.Count > 0 && !_ownLineWaitOver && _loggedOwnLineWait)
+            {
+                _ownLineWaitOver = true;
+                ActionLog.Log("Primary", $"Gave up waiting for {PositionCallsign.OwnConnection} to come back on transmit first; putting the other lines back now",
+                    new { action = "vscs_own_line_wait_given_up", own_line = PositionCallsign.OwnConnection, waiting = _transmitToRestore.ToArray() });
+                RestoreRememberedTransmits();
+            }
+
+            // Whatever is left was not this controller's to take back (a sector somebody else picked
+            // up while they were away), or is theirs but never got a line. Logged with which, so a
             // frequency missing after a reconnect can be explained.
             if (_transmitToRestore.Count > 0)
+            {
+                var left = _transmitToRestore.OrderBy(n => n).ToArray();
+                var owned = left
+                    .Where(n => SectorsVolumes.Sectors.Any(s => s.Callsign == n && _tracker.IsMine(s)))
+                    .ToArray();
                 ActionLog.Log("Primary",
-                    $"Did not put back transmit on {string.Join(", ", _transmitToRestore.OrderBy(n => n))} - not owned here after reconnecting",
+                    $"Did not put back transmit on {string.Join(", ", left)} after reconnecting - "
+                    + (owned.Length == 0 ? "not owned here" : $"{string.Join(", ", owned)} owned here, but the line did not come on"),
                     new
                     {
                         action = "vscs_transmit_not_restored",
-                        lines = _transmitToRestore.OrderBy(n => n).ToArray(),
+                        lines = left,
+                        owned,
+                        on_panel = Audio.VSCSFrequencies.Select(f => f.Name).ToArray(),
+                        valid_atc = Network.ValidATC,
                         own_callsign = Network.Me?.Callsign
                     });
+            }
 
             StopTransmitRestore();
+            LogPanelAfterRestore();
             return;
         }
 
@@ -312,7 +503,8 @@ public class AfvSectorClaimer
         if (!Network.ValidATC)
             return;
 
-        foreach (var name in _transmitToRestore.ToList())
+        // The logon position's line first, so it is the primary frequency - see OwnLineFirstWait.
+        foreach (var name in _transmitToRestore.OrderBy(n => IsOwnLine(n) ? 0 : 1).ToList())
         {
             var frequency = Audio.VSCSFrequencies.FirstOrDefault(f => f.Name == name);
 
@@ -320,10 +512,13 @@ public class AfvSectorClaimer
             // a session - so the line is kept for a later pass. A line vatSys never loads (an
             // extension's, added during the last session) is asked for once the sector is ours
             // again, and comes back on Transmit - see VscsLines.
-            if (frequency == null)
+            // A dead line (VscsLines.IsDead) is as good as none: transmitting on it carries nothing.
+            if (frequency == null || (VscsLines.IsDead(frequency) && !frequency.IsHF))
             {
                 var awaited = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == name);
-                if (awaited != null && _tracker.IsMine(awaited))
+                if (awaited != null && VscsLines.IsHf(awaited) && !PositionCallsign.IsOwn(name))
+                    _transmitToRestore.Remove(name); // never added - see VscsLines.IsHf
+                else if (awaited != null && _tracker.IsMine(awaited))
                     VscsLines.TransmitOn(awaited, "transmitting before the reconnect");
                 continue;
             }
@@ -345,6 +540,20 @@ public class AfvSectorClaimer
             if (sector == null || !_tracker.IsMine(sector))
                 continue;
 
+            // Nothing is coupled to HF by putting it back: whichever is on first stays alone.
+            if (VscsLines.TransmittingOnHf(name)
+                || (frequency.IsHF && Audio.VSCSFrequencies.Any(f => f.Transmit && f.Name != name)))
+            {
+                _transmitToRestore.Remove(name);
+                ActionLog.Log("Primary", $"Did not put back transmit on {sector.Name} - HF is never cross-coupled",
+                    new { action = "vscs_transmit_not_restored_hf", sector = sector.Name, line = name });
+                continue;
+            }
+
+            // Kept for a later pass while the logon line has yet to come on.
+            if (WaitsForOwnLine(name))
+                continue;
+
             // Both flags, in the order vatSys's own Transmit button writes them (VSCSControlDX,
             // VSCS_Button_Freq_Trans). AFV only builds transceivers for lines with Receive on
             // (AFV.UpdateTransceivers), and a line comes back from a reconnect Idle - Transmit
@@ -361,6 +570,10 @@ public class AfvSectorClaimer
                 own_callsign = Network.Me?.Callsign
             });
         }
+
+        // Extension lines VscsLines is adding wait for the logon line too (WaitsForOwnLine), and
+        // nothing else wakes them once it is on.
+        VscsLines.ApplyPendingNow();
     }
 
     // Whether to hold the position's grant back until vatSys has validated the controllers already
@@ -457,13 +670,34 @@ public class AfvSectorClaimer
         if (string.IsNullOrEmpty(myCallsign))
             return;
 
-        var primarySector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == myCallsign);
+        var primarySector = PositionCallsign.SectorOf(myCallsign);
         if (primarySector == null)
             return;
 
         var frequencySector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == frequency.Name);
         if (frequencySector == null)
             return;
+
+        // An instructor transmits on the trainee's frequency to talk, not to take the airspace
+        // (PositionCallsign.IsInstructor): nothing is claimed or asked for, and the line is left on
+        // Transmit. A sector they already hold - taken or requested from the Sectors window - is
+        // handled below like anyone's.
+        if (frequency.Transmit && !_tracker.IsMine(frequencySector) && PositionCallsign.OwnIsInstructor)
+        {
+            ActionLog.Log("Primary", $"Transmit on {frequencySector.Name} - not taken, {myCallsign} is an instructor's connection",
+                new { action = "instructor_transmit_not_claimed", sector = frequencySector.Name, own_callsign = myCallsign });
+            return;
+        }
+
+        // HF from a VHF position, or the other way: neither taken nor asked for, and the line goes back
+        // to Receive - see RadioRule. Checked before the request prompt below.
+        if (frequency.Transmit && !_tracker.IsMine(frequencySector) && !RadioRule.Allows(frequencySector, _tracker.Owned))
+        {
+            RadioRule.Report(frequencySector);
+            frequency.Transmit = false;
+            frequency.Receive = true;
+            return;
+        }
 
         // Transmitting on a sector another controller holds asks whether to request it - see
         // PromptToRequestHeldSector. Checked before anything touches MMI, and whether or not
@@ -485,6 +719,16 @@ public class AfvSectorClaimer
         var idle = !frequency.Transmit && !frequency.Receive;
         if (!frequency.Transmit && !idle)
             return;
+
+        // An HF line going quiet gives nothing up. HF cannot be coupled, so a controller with several
+        // HF sectors talks on one frequency at a time, and has to leave each to use another.
+        if (idle && frequency.IsHF)
+        {
+            if (_tracker.IsMine(frequencySector))
+                ActionLog.Log("Primary", $"VSCS line for {frequencySector.Name} went idle - kept, it is HF",
+                    new { action = "vscs_quiet_line_kept_hf", sector = frequencySector.Name, own_callsign = myCallsign });
+            return;
+        }
 
         // Without vatSys's placeholder for a missing login sector (MMI.SetControlledSectors adds
         // one, carrying the login callsign). Matched as the sector itself, it made a Transmit press
@@ -511,16 +755,6 @@ public class AfvSectorClaimer
             if (!PrimaryPosition.MayOwn(frequencySector, myCallsign) && !_tracker.IsMine(frequencySector))
             {
                 PrimaryPosition.ReportFlowCannotAssume(new[] { frequencySector }, myCallsign);
-                return;
-            }
-
-            // One enroute position more than this controller may work (issue #11): nothing is
-            // taken, and the line goes back to Receive.
-            if (!_tracker.IsMine(frequencySector) && !ExtensionLimit.Allows(frequencySector, _tracker.Owned))
-            {
-                ExtensionLimit.ReportFull(frequencySector);
-                frequency.Transmit = false;
-                frequency.Receive = true;
                 return;
             }
 
@@ -568,6 +802,9 @@ public class AfvSectorClaimer
                     });
                 return;
             }
+
+            if (KeptUnderHeldPrimary(currentlyControlled, myCallsign!))
+                return;
 
             currentSectors.Remove(currentlyControlled);
 
@@ -668,20 +905,6 @@ public class AfvSectorClaimer
 
         if (!_tracker.ControlledByOthers.TryGetValue(sector.Name, out var owner))
             return;
-
-        // Neither asked for nor taken when it would be one enroute position too many (issue #11).
-        if (!ExtensionLimit.Allows(sector, _tracker.Owned))
-        {
-            DeferOnUiThread(() =>
-            {
-                RemoveHeldFromMmi(sector, owner.Cid);
-                if (frequency.Transmit)
-                    frequency.Transmit = false;
-                frequency.Receive = true;
-            });
-            ExtensionLimit.ReportFull(sector);
-            return;
-        }
 
         // Held for a controller whose connection dropped, or by one without the plugin: nobody can
         // answer a request, so the controller is asked whether to take it now instead
@@ -831,7 +1054,7 @@ public class AfvSectorClaimer
         if (OzServerMode.Disabled)
             return;
 
-        var own = Network.Me?.Callsign;
+        var own = PositionCallsign.Own;
         var current = MMI.SectorsControlled.ToList();
         var remove = PrimaryPosition.CoveredBy(sector)
             .Where(s => s.Callsign != own && !_tracker.IsMine(s))
@@ -872,6 +1095,9 @@ public class AfvSectorClaimer
         if (!_tracker.IsMine(frequencySector))
             return;
 
+        if (KeptUnderHeldPrimary(frequencySector, Network.Me?.Callsign))
+            return;
+
         ActionLog.Log("Primary",
             $"VSCS line for {frequencySector.Name} went idle - not in controlled sectors, but still ours on OzServer",
             new
@@ -882,6 +1108,28 @@ public class AfvSectorClaimer
             });
 
         _ = ReleaseThenRetakeIfTransmittingAsync(frequency, frequencySector);
+    }
+
+    // A sub-sector going quiet under a primary this controller still holds is not left: its
+    // airspace is worked on the primary's line, which is still theirs. ML-MUN_CTR, holding ASP,
+    // added BKE's line, went to Transmit on it, then switched it off again (8 Dec 2026) - and BKE
+    // was released, a hole in the middle of their airspace. Dropping it is done in the Sectors
+    // window, or by going quiet on the primary's line, which gives up the whole group.
+    bool KeptUnderHeldPrimary(SectorsVolumes.Sector sector, string? myCallsign)
+    {
+        if (PrimaryPosition.HeldCover(sector, _tracker.Owned) is not { } cover)
+            return false;
+
+        ActionLog.Log("Primary",
+            $"VSCS line for {sector.Name} went quiet - kept, it is worked on {cover.Name}'s line",
+            new
+            {
+                action = "vscs_quiet_line_kept_under_held_primary",
+                sector = sector.Name,
+                primary = cover.Name,
+                own_callsign = myCallsign
+            });
+        return true;
     }
 
     static void LogWithheldTopDownCover(

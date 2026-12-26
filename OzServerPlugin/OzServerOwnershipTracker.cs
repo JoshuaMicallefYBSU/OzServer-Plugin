@@ -76,6 +76,14 @@ public class OzServerOwnershipTracker
     // Cadence while a request is in flight - this controller is waiting on a decision or owes one -
     // which is when the delay in seeing the answer is felt.
     static readonly TimeSpan PendingPollInterval = TimeSpan.FromSeconds(1);
+    // Syncs that must fail in a row before the controller is told. One lost poll costs nothing -
+    // the next, a few seconds later, catches up - and does happen: on 4 Dec 2026 two controllers
+    // were shown this error for a single reply lost between the server (which answered in under
+    // 40 ms) and their PC. Three in a row is upwards of 15 s without a sync, a real outage.
+    const int SyncFailuresBeforeReport = 3;
+    // Failed syncs since the last one that worked. Only touched by RefreshFromServerCoreAsync,
+    // which runs one at a time under _refreshGate.
+    int _syncFailuresInRow;
 
     public event EventHandler? OwnedChanged;
     // Raised after every applied sync, whether or not anything changed. ObserverPositionMirror
@@ -374,6 +382,7 @@ public class OzServerOwnershipTracker
                 RetryUnclaimedMmiSectors();
                 DropGivenAwayFromMmi();
                 RestoreOwnedToMmi();
+                DropUnownedCoveredFromMmi();
             });
         }, null, PollInterval, PollInterval);
 
@@ -451,7 +460,10 @@ public class OzServerOwnershipTracker
     // for the first two rules; the rest are holds described at their own definitions.
     bool NeedsClaim(SectorsVolumes.Sector sector, List<SectorsVolumes.Sector> target) =>
         !_owned.Any(o => o.Equals(sector))
-        && !target.Any(other => !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector)))
+        // Covered by another sector in MMI, whose claim takes it - unless that one is owned already,
+        // and so will not be claimed again, and the controller is transmitting on this one's own line.
+        && !target.Any(other => !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector))
+                                && !(CoversAndOwned(other, sector) && IsTransmittingOn(sector)))
         && !IsWithheld(sector.Name)
         && !IsReliefCovered(sector)
         && !IsHeldForTransmitPrompt(sector.Name)
@@ -460,7 +472,9 @@ public class OzServerOwnershipTracker
         // Another plugin (VatpacPlugin, on the same transmit press) can still put an enroute or TMA
         // sector into a flow position's MMI. It is never claimed from there - see
         // PrimaryPosition.MayOwn.
-        && PrimaryPosition.MayOwn(sector, Network.Me?.Callsign);
+        && PrimaryPosition.MayOwn(sector, Network.Me?.Callsign)
+        // HF from a VHF position, or the other way, put on the scope by something else.
+        && RadioRule.Allows(sector, _owned);
 
     // An FMP is covering this sector with its controller's agreement. The login sector stays in
     // that controller's MMI, so without this every poll would claim it, be refused and - it being
@@ -563,8 +577,8 @@ public class OzServerOwnershipTracker
             // A release this client has just sent: Owned still lists the sector until the release's
             // refresh lands, and putting it back meanwhile would undo the removal on screen.
             .Where(owned => !WasJustReleased(owned.Name))
-            // Including one vatSys took off because its own controller has come online: vatSys does
-            // that once, as it validates them (Network.VATSIM_ClientQueryResponseReceived), but the
+            // Including one vatSys took off because its own controller has come online (normally
+            // stopped - see ArrivalSectorGuard): vatSys does that once, as it validates them (Network.VATSIM_ClientQueryResponseReceived), but the
             // sector stays this controller's until they request it and it is accepted. Left out, its
             // infill vanished from ML-HYD_CTR's scope the moment ML-ASP_CTR connected, while HYD
             // still held ASP. A sector being relinquished to a controller already online is excused
@@ -588,6 +602,85 @@ public class OzServerOwnershipTracker
                 own_callsign = Network.Me?.Callsign
             });
     }
+
+    // Whether RestoreOwnedToMmi would put this sector back were it taken out of MMI: held on
+    // OzServer, and not just released. Read by ArrivalSectorGuard, on any thread.
+    public bool KeepsInVatsys(SectorsVolumes.Sector sector) =>
+        !OzServerMode.Disabled && Network.IsConnected && IsRealAtc && _hasBaseline
+        && !sector.IsDummy && _owned.Any(s => s.Equals(sector)) && !WasJustReleased(sector.Name);
+
+    // The other direction: a sector on the scope that OzServer does not record as this controller's
+    // and the claim pass leaves alone, because a sector covering it is in MMI too (rule 2 of
+    // NeedsClaim) or it is not one this controller may open (RadioRule). With the covering sector already owned no claim is coming, so it would sit on the
+    // scope, shaded as held, for the rest of the session. BN-TSN_FSS on 1 Dec 2026: FLD released,
+    // vatSys restarted, the resume rightly without FLD - and the logon grant put it on the scope.
+    //
+    // Only once it has been so for UnownedWindow: a change still making its way through looks the
+    // same for a moment.
+    static readonly TimeSpan UnownedWindow = TimeSpan.FromSeconds(10);
+    // UI thread only.
+    readonly Dictionary<string, DateTime> _unownedSince = new(StringComparer.OrdinalIgnoreCase);
+
+    // Raised before sectors are taken out of MMI here, for SectorTagHandoff to keep their tags.
+    public event Action<IReadOnlyList<SectorsVolumes.Sector>>? SectorsLeavingMmi;
+
+    void DropUnownedCoveredFromMmi()
+    {
+        if (OzServerMode.Disabled)
+            return;
+
+        if (!CanSync || !IsRealAtc || !_hasBaseline || _awaitingLogonGrant || _awaitingResume)
+        {
+            _unownedSince.Clear();
+            return;
+        }
+
+        var target = MMI.SectorsControlled.Where(s => !s.IsDummy).ToList();
+        var now = DateTime.UtcNow;
+        var unowned = target
+            .Where(s => !_owned.Any(o => o.Equals(s))
+                        && !string.Equals(s.Callsign, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase)
+                        && (target.Any(other => CoversAndOwned(other, s)) || !RadioRule.Allows(s, _owned))
+                        && !NeedsClaim(s, target)
+                        && !IsReliefCovered(s)
+                        && !IsHeldForTransmitPrompt(s.Name)
+                        && !IsBeingLost(s))
+            .ToList();
+
+        foreach (var gone in _unownedSince.Keys.Where(name => !unowned.Any(s => s.Name == name)).ToList())
+            _unownedSince.Remove(gone);
+        foreach (var sector in unowned)
+        {
+            if (!_unownedSince.ContainsKey(sector.Name))
+                _unownedSince[sector.Name] = now;
+        }
+
+        var drop = unowned.Where(s => now - _unownedSince[s.Name] >= UnownedWindow).ToList();
+        if (drop.Count == 0)
+            return;
+
+        foreach (var sector in drop)
+            _unownedSince.Remove(sector.Name);
+
+        SectorsLeavingMmi?.Invoke(drop);
+        MMI.SetControlledSectors(target.Where(s => !drop.Any(d => d.Equals(s))).ToList());
+
+        ActionLog.Log("Ownership",
+            $"Took off the scope: {string.Join(", ", drop.Select(s => s.Name))} - not owned on OzServer",
+            new
+            {
+                action = "drop_unowned_from_mmi",
+                sectors = drop.Select(s => s.Name).ToArray(),
+                own_callsign = Network.Me?.Callsign
+            });
+    }
+
+    bool CoversAndOwned(SectorsVolumes.Sector other, SectorsVolumes.Sector sector) =>
+        !other.Equals(sector) && other.SubSectors.Any(sub => sub.Equals(sector)) && _owned.Any(o => o.Equals(other));
+
+    // The controller is transmitting on this sector's own line.
+    static bool IsTransmittingOn(SectorsVolumes.Sector sector) =>
+        Audio.VSCSFrequencies.Any(f => f.Transmit && string.Equals(f.Name, sector.Callsign, StringComparison.OrdinalIgnoreCase));
 
     // Names this client has just asked the backend to release, excused from RestoreOwnedToMmi
     // until the window passes. Marked before the call goes out so the whole round trip is covered.
@@ -824,6 +917,11 @@ public class OzServerOwnershipTracker
         if (!PrimaryPosition.MayOwn(sector, Network.Me?.Callsign))
             return Array.Empty<string>();
 
+        // And on HF from a VHF position, or the other way. Not for a sector already held: taking back
+        // what was under it is not opening it.
+        if (!IsMine(sector) && !RadioRule.Allows(sector, _owned))
+            return Array.Empty<string>();
+
         // Just after connecting, the exclusions below cannot see a controller vatSys has not
         // validated yet - see PrimaryPosition.AwaitingValidationFor.
         var waitedUntil = DateTime.UtcNow + PrimaryPosition.ValidationWait;
@@ -1026,7 +1124,9 @@ public class OzServerOwnershipTracker
             // An extension held before connecting gets its VSCS line back on Transmit: vatSys loads
             // only the logon station's group. Whether the resume gave it back or it was never
             // released (a drop, or a vatSys restart) - and it waits for the session to be validated.
-            RunOnUiThread(() => VscsLines.TransmitOn(carriedOverSectors, "held before reconnecting"));
+            // Queued behind the sync's own MMI work above (see ApplySync), so the lines come on for
+            // sectors already back in MMI.
+            DeferOnUiThread(() => VscsLines.TransmitOn(carriedOverSectors, "held before reconnecting"));
 
             ActionLog.Log("Resume",
                 $"backend returned {response.Resumed.Count} sector(s), {response.Flights.Count} tag(s)"
@@ -1044,11 +1144,15 @@ public class OzServerOwnershipTracker
                     _resumedUntil = DateTime.UtcNow + ResumedGraceWindow;
                 }
 
-                RunOnUiThread(() => RestoreResumedToMmi(resumed));
+                DeferOnUiThread(() => RestoreResumedToMmi(resumed));
             }
 
+            // Queued too, behind RestoreResumedToMmi, to keep that order.
             if (response.Flights.Count > 0)
-                TagsResumed?.Invoke(this, response.Flights);
+            {
+                var flights = response.Flights;
+                DeferOnUiThread(() => TagsResumed?.Invoke(this, flights));
+            }
 
             if (response.Resumed.Count > 0)
             {
@@ -1132,10 +1236,15 @@ public class OzServerOwnershipTracker
         }
         catch (Exception ex)
         {
-            // Once per outage rather than once per poll - see ErrorThrottle.
-            ErrorThrottle.Report("sector-refresh", $"Couldn't refresh sector state from OzServer: {ex.Message}", ex);
+            // Not for a single failure (see SyncFailuresBeforeReport), and then once per outage
+            // rather than once per poll - see ErrorThrottle. The API client logs every failure.
+            if (++_syncFailuresInRow >= SyncFailuresBeforeReport)
+                ErrorThrottle.Report("sector-refresh",
+                    $"Couldn't refresh sector state from OzServer ({_syncFailuresInRow} tries in a row): {ex.Message}", ex);
             return;
         }
+
+        _syncFailuresInRow = 0;
 
         // Asked during a session that has since ended - see ResetSession.
         if (session != Volatile.Read(ref _session))
@@ -1178,11 +1287,19 @@ public class OzServerOwnershipTracker
             .ToList();
         _owned = current;
 
-        // Pass the snapshots, not the fields. RunOnUiThread posts with BeginInvoke, so the reconcile
-        // runs after this method has returned and released the refresh gate; reading _owned then
-        // could pick up a later refresh's value and diff it against this run's `previous`.
+        // Pass the snapshots, not the fields. The reconcile is queued, so it runs after this method
+        // has returned and released the refresh gate; reading _owned then could pick up a later
+        // refresh's value and diff it against this run's `previous`.
+        //
+        // Queued even when this runs on the UI thread, as it does at the end of an Apply (the
+        // click's await resumes there). Run inline, the MMI write, the VSCS line load and the
+        // Transmit press below it - each raising vatSys's events synchronously, which this plugin
+        // and VatpacPlugin answer - all nested inside the click handler. On 4 Dec 2026 a controller
+        // dropped WON's line, staged WON again and pressed Apply, and vatSys died of a stack
+        // overflow right after the commit returned; the same gain by the poll a minute earlier,
+        // queued, had gone through.
         if (_hasBaseline)
-            RunOnUiThread(() => ReconcileMmiWithOwned(previous, current, previousControlled));
+            DeferOnUiThread(() => ReconcileMmiWithOwned(previous, current, previousControlled));
         else
             _hasBaseline = true;
 
@@ -1190,7 +1307,7 @@ public class OzServerOwnershipTracker
         // - and TagResumeRecovery, which resolves tags against MMI.SectorsControlled - without
         // waiting for the tick. That includes the baseline sync, which is when a resume lands: it
         // is not pushed into MMI as a change, but an owned sector missing from the scope is drift.
-        RunOnUiThread(RestoreOwnedToMmi);
+        DeferOnUiThread(RestoreOwnedToMmi);
 
         OwnedChanged?.Invoke(this, EventArgs.Empty);
 
@@ -1296,7 +1413,7 @@ public class OzServerOwnershipTracker
         // position means.
         foreach (var sector in gained)
         {
-            if (!string.Equals(sector.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(sector.Callsign, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var freq = Audio.VSCSFrequencies.FirstOrDefault(f => string.Equals(f.Name, sector.Callsign, StringComparison.OrdinalIgnoreCase));
@@ -1766,7 +1883,11 @@ public class OzServerOwnershipTracker
     // the one just released.
     async Task ReclaimOwnPositionAfterReleaseAsync(SectorsVolumes.Sector released)
     {
-        var ownSector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Callsign == Network.Me?.Callsign);
+        // An instructor has no position of their own to take back (PositionCallsign.IsInstructor).
+        if (PositionCallsign.OwnIsInstructor)
+            return;
+
+        var ownSector = PositionCallsign.SectorOf(Network.Me?.Callsign);
         if (ownSector == null || ownSector.Equals(released))
             return;
 
@@ -2292,7 +2413,7 @@ public class OzServerOwnershipTracker
                 .Select(s => s!)
                 .ToList();
             // The logon sector if it is among them, otherwise the one covering the rest.
-            var primary = sectors.FirstOrDefault(s => string.Equals(s.Callsign, Network.Me?.Callsign, StringComparison.OrdinalIgnoreCase))
+            var primary = sectors.FirstOrDefault(s => string.Equals(s.Callsign, PositionCallsign.Own, StringComparison.OrdinalIgnoreCase))
                           ?? sectors.FirstOrDefault(s => sectors.All(other => other.Equals(s) || PrimaryPosition.CoveredBy(s).Any(c => c.Equals(other))))
                           ?? sectors.FirstOrDefault();
             var primaryName = primary?.Name ?? names.First();
@@ -2557,6 +2678,16 @@ public class OzServerOwnershipTracker
     static void RunOnUiThread(Action action)
     {
         if (Application.OpenForms["MainForm"] is Control mainForm && mainForm.InvokeRequired)
+            mainForm.BeginInvoke(UiThread.Guard(action));
+        else
+            UiThread.Guard(action)();
+    }
+
+    // Always queued, even from the UI thread: runs from the message loop once whatever is on the
+    // stack now has returned. Inline only when there is no MainForm to queue through.
+    static void DeferOnUiThread(Action action)
+    {
+        if (Application.OpenForms["MainForm"] is Control { IsHandleCreated: true } mainForm)
             mainForm.BeginInvoke(UiThread.Guard(action));
         else
             UiThread.Guard(action)();

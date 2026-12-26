@@ -205,6 +205,84 @@ public class OzServerExternalControllerDto
     [JsonProperty("sectors")] public List<string> Sectors { get; set; } = new();
 }
 
+// One tracked flight's TAS check (POST /tas) - see TasMonitor.
+public class OzServerTasFlightDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    // The waypoint being flown to, and vatSys's TAS-based estimate for it when the last one was passed.
+    [JsonProperty("waypoint")] public string? Waypoint { get; set; }
+    [JsonProperty("eto")] public DateTime? Eto { get; set; }
+    // When the leg began and the TAS it is timed at - for the console's recommended TAS.
+    [JsonProperty("leg_start")] public DateTime? LegStart { get; set; }
+    [JsonProperty("leg_tas")] public int? LegTas { get; set; }
+    // When the aircraft will get there at its groundspeed, and how far that is from the estimate
+    // (seconds, late positive).
+    [JsonProperty("projected")] public DateTime? Projected { get; set; }
+    [JsonProperty("projected_delta_seconds")] public int? ProjectedDeltaSeconds { get; set; }
+    // The last waypoint passed on a leg that counted.
+    [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
+    // monitoring, waiting (for the next waypoint), level, vectored or off_route - the last three
+    // mean the leg will not count.
+    [JsonProperty("status")] public string Status { get; set; } = "";
+    [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
+    [JsonProperty("altitude")] public int? Altitude { get; set; }
+    [JsonProperty("rfl")] public int? Rfl { get; set; }
+    [JsonProperty("tas")] public int? Tas { get; set; }
+    [JsonProperty("ground_speed")] public int? GroundSpeed { get; set; }
+}
+
+public class OzServerTasResultDto
+{
+    [JsonProperty("waypoint")] public string Waypoint { get; set; } = "";
+    [JsonProperty("eto")] public DateTime Eto { get; set; }
+    [JsonProperty("ato")] public DateTime Ato { get; set; }
+    // ATO minus ETO: late positive.
+    [JsonProperty("delta_seconds")] public int DeltaSeconds { get; set; }
+    // When the leg began and the TAS it was timed at - for the console's recommended TAS.
+    [JsonProperty("start")] public DateTime? Start { get; set; }
+    [JsonProperty("tas")] public int? Tas { get; set; }
+}
+
+// One departure not yet airborne, and the sector this plugin works out it should go to - see
+// DepartureAuthority.
+public class OzServerDepartureDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("sector")] public string Sector { get; set; } = "";
+    // "strip" or "rules": where its departure frequency came from.
+    [JsonProperty("source")] public string Source { get; set; } = "rules";
+}
+
+public class OzServerDepartureAuthoritiesDto
+{
+    [JsonProperty("departures")] public List<OzServerDepartureAuthorityDto> Departures { get; set; } = new();
+}
+
+public class OzServerDepartureAuthorityDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("sector")] public string Sector { get; set; } = "";
+    [JsonProperty("controller_callsign")] public string ControllerCallsign { get; set; } = "";
+}
+
+// POST /tas's answer: the legs OzServer carried over from whoever reported a flight before, for
+// flights this client picked up part way along a leg.
+public class OzServerTasReportResultDto
+{
+    [JsonProperty("legs")] public List<OzServerTasCarriedLegDto> Legs { get; set; } = new();
+}
+
+public class OzServerTasCarriedLegDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("waypoint")] public string Waypoint { get; set; } = "";
+    [JsonProperty("eto")] public DateTime Eto { get; set; }
+    [JsonProperty("leg_start")] public DateTime? LegStart { get; set; }
+    [JsonProperty("leg_tas")] public int? LegTas { get; set; }
+    [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
+    [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
+}
+
 // What this client's vatSys sees of one other controller (POST /network/controllers).
 public class OzServerNetworkControllerDto
 {
@@ -232,6 +310,17 @@ class OzServerErrorDto
 {
     [JsonProperty("message")] public string Message { get; set; } = "";
     [JsonProperty("conflicts")] public List<OzServerSectorConflictDto>? Conflicts { get; set; }
+}
+
+public class OzServerFdrBatchResultDto
+{
+    [JsonProperty("results")] public List<OzServerFdrResultDto>? Results { get; set; }
+}
+
+public class OzServerFdrResultDto
+{
+    [JsonProperty("callsign")] public string Callsign { get; set; } = "";
+    [JsonProperty("updated")] public bool Updated { get; set; }
 }
 
 // One flight in POST /fdr/batch; mirrors flightSchema in OzServer-API (routes/flights.ts).
@@ -308,6 +397,14 @@ public class OzServerFdrUpdateDto
 
     public bool ShouldSerializeOtdLeft() => ClearanceKnown && OtdLeft != null;
     public bool ShouldSerializeOtdRight() => ClearanceKnown && OtdRight != null;
+
+    // The SAR time (FDR.SarTime), as UTC text ("yyyy-MM-ddTHH:mm:ssZ"), or "" for none. Local to
+    // each vatSys client like the deviations - vatSys has no setter that sends it - so OzServer is
+    // the only way another controller sees it, and the same rule applies: stated only by the tag's
+    // owner. Text rather than a time so that none ("") reads apart from a record no client has
+    // stated it on yet (null). See SarTimeText.
+    [JsonProperty("sar_time")] public string? SarTime { get; set; }
+    public bool ShouldSerializeSarTime() => ClearanceKnown && SarTime != null;
     [JsonProperty("assigned_ssr_code")] public int? AssignedSsrCode { get; set; }
     [JsonProperty("atd")] public DateTime? Atd { get; set; }
     [JsonProperty("etd")] public DateTime? Etd { get; set; }
@@ -349,6 +446,10 @@ public class OzServerFdrUpdateDto
     // map shows an uncoupled FDR as a box (a flight plan track) rather than an aircraft symbol.
     [JsonProperty("coupled")] public bool? Coupled { get; set; }
 
+    // What sees the aircraft's track on the reporting client: "radar", or "ads" when there is no radar
+    // return and ADS alone has it (see FdrSync.SurveillanceOf). The website map draws the two apart.
+    [JsonProperty("surveillance")] public string? Surveillance { get; set; }
+
     // The route as vatSys parsed it (fdr.ParsedRoute): every waypoint with its position, so the
     // map can show where the aircraft is going rather than guess from the route string. Sent only
     // when it differs from what this session last sent for the callsign, and on the periodic
@@ -356,6 +457,12 @@ public class OzServerFdrUpdateDto
     // route_points of the next waypoint to be flown, sent on every full FDR push.
     [JsonProperty("route_points")] public List<OzServerRoutePointDto>? RoutePoints { get; set; }
     [JsonProperty("route_next_index")] public int? RouteNextIndex { get; set; }
+    // Whether route_points' estimates and holds are stated as fact, so one left out is cleared:
+    // only from the tracking controller's client once it has put the record's times back
+    // (RouteTimesRestore, with the label). Otherwise the backend keeps the stored ones. Times over
+    // passed points are kept either way.
+    [JsonProperty("route_times_known")] public bool? RouteTimesKnown { get; set; }
+    public bool ShouldSerializeRouteTimesKnown() => RoutePoints != null && RouteTimesKnown == true;
 
     // The aerodromes' positions, from vatSys's airport data. The map shows an FDR that has not
     // departed at its departure aerodrome and a completed one at its destination; neither
@@ -366,8 +473,8 @@ public class OzServerFdrUpdateDto
     [JsonProperty("des_lon")] public double? DesLon { get; set; }
 }
 
-// A stored flight record as /fdr/sync returns it: everything that was pushed, plus when the server
-// last heard about it.
+// A stored flight record as /fdr/sync returns it: what was pushed, plus when the server last heard
+// about it. From GetAllFlightsAsync the flight plan fields are left out - see there.
 public class OzServerFdrRecordDto : OzServerFdrUpdateDto
 {
     [JsonProperty("last_seen_at")] public DateTimeOffset? LastSeenAt { get; set; }
@@ -396,6 +503,19 @@ public class OzServerRoutePointDto
     public bool ShouldSerializeVolume() => Volume != null;
     public bool ShouldSerializeSector() => Sector != null;
     public bool ShouldSerializeSectorCallsign() => SectorCallsign != null;
+
+    // The times vatSys keeps for this point (see FdrSync.FillRoute), each left out when it has none:
+    //   ato   when the aircraft passed it (Segment.ATO)
+    //   est   an estimate set for it (Segment.IsPETO, with its ETO): one a controller entered, one
+    //         received by EST, or either end of a hold
+    //   hold  on a hold fix, how long the aircraft holds there, in seconds (FdrSync.Holds)
+    // Put back on a tag this controller picks up by RouteTimesRestore.
+    [JsonProperty("ato")] public DateTime? Ato { get; set; }
+    [JsonProperty("est")] public DateTime? Est { get; set; }
+    [JsonProperty("hold")] public int? Hold { get; set; }
+    public bool ShouldSerializeAto() => Ato != null;
+    public bool ShouldSerializeEst() => Est != null;
+    public bool ShouldSerializeHold() => Hold != null;
 }
 
 // One airport's Arrival List (GET /arrivals/:ades, and the answer to a reorder) - see
@@ -563,7 +683,10 @@ public class OzServerApiClient
         // dead Sectors window and nothing in the error log. The timer-driven callers refuse to
         // stack up by themselves, so this only bounds how long one request can hang, with
         // headroom for a large FDR batch on a slow connection.
-        var client = new HttpClient { Timeout = RequestTimeout };
+        //
+        // Answers are asked for compressed, and unpacked before anything here sees them.
+        var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
+        var client = new HttpClient(ServerClock.Reading(handler)) { Timeout = RequestTimeout };
         // Error bodies are parsed as JSON ({"message": "..."} - see ParseError), so JSON is asked
         // for explicitly.
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -655,8 +778,43 @@ public class OzServerApiClient
         });
 
     // One round trip for owned, controlled and requests, which are always consumed together.
+    //
+    // Asked every 3 seconds, and nearly always answered the same as before, so the last answer is
+    // kept and the server only says that it still stands - see KeptAnswer.
     public Task<OzServerSyncDto> GetSyncAsync() =>
-        GetAsync("/sectors/sync", () => new OzServerSyncDto(), SyncTimeout);
+        GetAsync("/sectors/sync", () => new OzServerSyncDto(), SyncTimeout, kept: LastSync);
+
+    static readonly KeptAnswer LastSync = new();
+
+    // The last answer to one GET, with the ETag it came with. Sent back as If-None-Match, the ETag
+    // lets the server answer 304 with no body while nothing has changed. A server that does not know
+    // about it answers in full, as it always did.
+    //
+    // Kept as the bytes and parsed again each time, so callers never share one set of objects.
+    sealed class KeptAnswer
+    {
+        readonly object _gate = new();
+        string? _session;
+        string? _etag;
+        byte[]? _body;
+
+        // Only for the session it was given to: another callsign or server is another answer.
+        public (string ETag, byte[] Body)? For(string session)
+        {
+            lock (_gate)
+                return _session == session && _etag != null && _body != null ? (_etag, _body) : null;
+        }
+
+        public void Keep(string session, string? etag, byte[] body)
+        {
+            lock (_gate)
+            {
+                _session = session;
+                _etag = etag;
+                _body = etag == null ? null : body;
+            }
+        }
+    }
 
     // Sectors other controllers own on OzServer (the backend excludes this CID). Taken from
     // OzServer's ownership records, not live VATSIM presence, so a position never claimed
@@ -679,9 +837,11 @@ public class OzServerApiClient
         PostAsync<OzServerResumeResponseDto>("/sectors/resume", new { position_sectors = positionSectors.ToArray() });
 
     // Every flight FdrSync has pending in one request. Each flight succeeds or is refused
-    // independently server-side; the per-flight results in the response are not read.
-    public Task UpdateFdrBatchAsync(IEnumerable<OzServerFdrUpdateDto> flights) =>
-        PostAsync("/fdr/batch", new { flights = flights.ToArray() });
+    // independently server-side, and the answer says which: one for a flight another controller has
+    // authority over is refused.
+    public async Task<IReadOnlyList<OzServerFdrResultDto>> UpdateFdrBatchAsync(IEnumerable<OzServerFdrUpdateDto> flights) =>
+        (await PostAsync<OzServerFdrBatchResultDto>("/fdr/batch", new { flights = flights.ToArray() }).ConfigureAwait(false)).Results
+        ?? new List<OzServerFdrResultDto>();
 
     // Deletes a flight's record because its owning controller cancelled the FDR - see
     // FdrSync.ReportOwnerCancel. The backend refuses (403) anyone but the owner.
@@ -706,10 +866,53 @@ public class OzServerApiClient
     }
 
     // Every flight record this server holds, for FdrResumeActivation (which on reconnect
-    // activates and positions the ones vatSys has not) and LabelStateMirror. The backend leaves
-    // route_points, most of a record's size, out of this list; GetFlightAsync returns it.
-    public Task<List<OzServerFdrRecordDto>> GetAllFlightsAsync() =>
-        GetAsync<List<OzServerFdrRecordDto>>("/fdr/sync", () => new List<OzServerFdrRecordDto>());
+    // activates and positions the ones vatSys has not) and LabelStateMirror.
+    //
+    // Asked for as the state view (?view=state): who holds each flight, its label and where it
+    // is, without the flight plan - the route, remarks, aircraft and aerodromes - which is most of
+    // a record and which neither reader looks at. So a record from this list has those properties
+    // null; GetFlightAsync returns a whole one. This is fetched every few seconds by every
+    // connected plugin, and whole it was the largest thing the plugin allocated. A backend older
+    // than the parameter ignores it and answers in full, which reads the same.
+    //
+    // reuseWithin lets a caller take the list another caller fetched that recently instead of
+    // fetching its own: FdrResumeActivation's scan every 20 seconds rides on LabelStateMirror's
+    // fetch every few. The list and its records are shared then, so no caller changes them.
+    public async Task<List<OzServerFdrRecordDto>> GetAllFlightsAsync(TimeSpan? reuseWithin = null)
+    {
+        if (!OzServerMode.RequestsAllowed)
+            throw new OzServerApiException(OzServerMode.DisabledMessage);
+
+        // One session's list is never handed to another: a different callsign or server is a
+        // different set of records.
+        var (cid, callsign, server) = GetCredentials();
+        var session = $"{cid}|{callsign}|{server}";
+
+        if (reuseWithin is { } window)
+        {
+            lock (FlightsGate)
+            {
+                if (_flights != null && _flightsFor == session && DateTime.UtcNow - _flightsAt <= window)
+                    return _flights;
+            }
+        }
+
+        var flights = await GetAsync<List<OzServerFdrRecordDto>>(
+            "/fdr/sync", () => new List<OzServerFdrRecordDto>(), query: "view=state").ConfigureAwait(false);
+
+        lock (FlightsGate)
+        {
+            _flights = flights;
+            _flightsAt = DateTime.UtcNow;
+            _flightsFor = session;
+        }
+        return flights;
+    }
+
+    static readonly object FlightsGate = new();
+    static List<OzServerFdrRecordDto>? _flights;
+    static DateTime _flightsAt;
+    static string? _flightsFor;
 
     // The Arrival List window's data - see ArrivalListWindow.
     public Task<OzServerArrivalListDto> GetArrivalListAsync(string ades) =>
@@ -724,6 +927,15 @@ public class OzServerApiClient
     // Every controller this client's vatSys can see - see ExternalControl.
     public Task ReportNetworkControllersAsync(IEnumerable<OzServerNetworkControllerDto> controllers) =>
         PostAsync("/network/controllers", new { controllers = controllers.ToArray() });
+
+    // Who each departure should go to as it takes off. Answers what the server settled on for every
+    // flight, whoever reported it - see DepartureAuthority.
+    public Task<OzServerDepartureAuthoritiesDto> ReportDeparturesAsync(IEnumerable<OzServerDepartureDto> flights) =>
+        PostAsync<OzServerDepartureAuthoritiesDto>("/fdr/departures", new { flights = flights.ToArray() });
+
+    // The TAS checks of every flight this controller tracks - see TasMonitor.
+    public Task<OzServerTasReportResultDto> ReportTasAsync(IEnumerable<OzServerTasFlightDto> flights) =>
+        PostAsync<OzServerTasReportResultDto>("/tas", new { flights = flights.ToArray() });
 
     public Task<OzServerArrivalViewersDto> ReportArrivalListsOpenAsync(IEnumerable<string> airports) =>
         PostAsync<OzServerArrivalViewersDto>("/arrivals/viewing", new { airports = airports.ToArray() });
@@ -751,26 +963,48 @@ public class OzServerApiClient
     public Task PublishAtisAsync(OzServerAtisPublishDto atis) =>
         PutAsync($"/vatsim/atis/{Uri.EscapeDataString(atis.Icao)}", atis);
 
-    async Task<T> GetAsync<T>(string path, Func<T> empty, TimeSpan? timeout = null)
+    // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly). Every flight feature checks
+    // that itself; this is the backstop, so a path one of them missed still sends nothing about
+    // flights, ATIS, Arrival Lists or TAS from a training session.
+    static readonly string[] FlightPaths = { "/fdr", "/arrivals", "/tas", "/atis", "/vatsim/atis" };
+
+    static void RefuseFlightPathOnSweatBox(string path)
+    {
+        if (OzServerMode.SectorsOnly && FlightPaths.Any(p => path.StartsWith(p, StringComparison.Ordinal)))
+            throw new OzServerApiException("Not used on a SweatBox - only sector ownership runs there.");
+    }
+
+    // query is further parameters, already encoded ("view=state"); the log names the path alone.
+    async Task<T> GetAsync<T>(string path, Func<T> empty, TimeSpan? timeout = null, string? query = null, KeptAnswer? kept = null)
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var (cid, callsign, server) = GetCredentials();
         var url = $"{OzServerSettings.BaseUrl}/api/v1{path}?controller_cid={cid}&controller_callsign={Uri.EscapeDataString(callsign)}&server={Uri.EscapeDataString(server)}";
+        if (!string.IsNullOrEmpty(query))
+            url += "&" + query;
+
+        var session = $"{cid}|{callsign}|{server}";
+        var last = kept?.For(session);
 
         HttpResponseMessage response;
         try
         {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (last is { } known)
+                request.Headers.TryAddWithoutValidation("If-None-Match", known.ETag);
+
             if (timeout is { } limit)
             {
                 // The client's own Timeout still applies; this only shortens it.
                 using var cancel = new System.Threading.CancellationTokenSource(limit);
-                response = await Http.GetAsync(url, cancel.Token).ConfigureAwait(false);
+                response = await Http.SendAsync(request, cancel.Token).ConfigureAwait(false);
             }
             else
             {
-                response = await Http.GetAsync(url).ConfigureAwait(false);
+                response = await Http.SendAsync(request).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -782,9 +1016,17 @@ public class OzServerApiClient
 
         using (response)
         {
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotModified && last is { } unchanged)
+            {
+                ActionLog.LogAttempt("GET", path, true);
+                ApiOutage.End("API answered");
+                PluginWork.Api(path, 0);
+                return ReadJson<T>(new System.IO.MemoryStream(unchanged.Body, writable: false)) ?? empty();
+            }
+
             if (!response.IsSuccessStatusCode)
             {
+                var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 var (message, conflicts) = ParseError(body, (int)response.StatusCode);
                 ActionLog.LogAttempt("GET", path, false, message);
                 throw new OzServerApiException(message, (int)response.StatusCode, conflicts);
@@ -793,8 +1035,40 @@ public class OzServerApiClient
             ActionLog.LogAttempt("GET", path, true);
             // An answer means the API is up: a restart announced earlier is over (ApiOutage).
             ApiOutage.End("API answered");
-            return JsonConvert.DeserializeObject<T>(body) ?? empty();
+            if (kept != null)
+            {
+                var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                PluginWork.Api(path, bytes.Length);
+                var answer = ReadJson<T>(new System.IO.MemoryStream(bytes, writable: false));
+                // Only once it has been read: one that cannot be is not worth being told still stands.
+                kept.Keep(session, response.Headers.ETag?.ToString(), bytes);
+                return answer ?? empty();
+            }
+            return await ReadJsonAsync<T>(path, response.Content).ConfigureAwait(false) ?? empty();
         }
+    }
+
+    // Parses a response from the bytes HttpClient has already buffered, without first making one
+    // string of them. /fdr/sync is every flight on the server and is fetched every few seconds: as
+    // a string it was twice the size of the bytes, and anything over 85 KB goes on the large
+    // object heap, which is only tidied by a full collection and which a 32-bit vatSys has little
+    // room for. The buffer itself is still one such allocation per response.
+    //
+    // The serialiser is the one JsonConvert.DeserializeObject would build, defaults and all.
+    static async Task<T?> ReadJsonAsync<T>(string path, HttpContent content)
+    {
+        using var stream = await content.ReadAsStreamAsync().ConfigureAwait(false);
+        PluginWork.Api(path, stream.CanSeek ? stream.Length : 0);
+        return ReadJson<T>(stream);
+    }
+
+    static T? ReadJson<T>(System.IO.Stream stream)
+    {
+        using var text = new System.IO.StreamReader(stream, Encoding.UTF8);
+        using var json = new JsonTextReader(text);
+        var serializer = JsonSerializer.CreateDefault();
+        serializer.CheckAdditionalContent = true;
+        return serializer.Deserialize<T>(json);
     }
 
     async Task PostAsync(string path) => await PostRawAsync(path).ConfigureAwait(false);
@@ -813,12 +1087,43 @@ public class OzServerApiClient
 
     async Task PostAsync(string path, object body) => await PostRawAsync(path, body).ConfigureAwait(false);
 
+    // Whether the server has said it reads compressed bodies: it names gzip in an Accept-Encoding
+    // header on each answer to a POST. Followed answer by answer, so a server put back to a version
+    // that cannot is sent plain bodies again after one refused request.
+    static volatile bool _serverReadsGzip;
+    // Below this, compressing saves nothing worth the work.
+    const int CompressAbove = 1024;
+
+    static HttpContent JsonBody(string payload)
+    {
+        var bytes = Encoding.UTF8.GetBytes(payload);
+        var compress = _serverReadsGzip && bytes.Length > CompressAbove;
+        if (compress)
+        {
+            using var packed = new System.IO.MemoryStream();
+            using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+                gzip.Write(bytes, 0, bytes.Length);
+            bytes = packed.ToArray();
+        }
+
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        if (compress)
+            content.Headers.ContentEncoding.Add("gzip");
+        return content;
+    }
+
+    static void NoteReadsGzip(HttpResponseMessage response) =>
+        _serverReadsGzip = response.Headers.TryGetValues("Accept-Encoding", out var values)
+            && values.Any(v => v.IndexOf("gzip", StringComparison.OrdinalIgnoreCase) >= 0);
+
     // The body's own fields are serialised first, then controller_cid, controller_callsign and
     // server are merged in, so no DTO has to carry the session's identity itself.
     async Task<string> PostRawAsync(string path, object? requestBody = null)
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var (cid, callsign, server) = GetCredentials();
         var json = requestBody != null ? JObject.FromObject(requestBody, BodySerializer) : new JObject();
@@ -830,8 +1135,9 @@ public class OzServerApiClient
         HttpResponseMessage response;
         try
         {
-            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var content = JsonBody(payload);
             response = await Http.PostAsync(OzServerSettings.BaseUrl + "/api/v1" + path, content).ConfigureAwait(false);
+            NoteReadsGzip(response);
         }
         catch (Exception ex)
         {
@@ -843,6 +1149,7 @@ public class OzServerApiClient
         using (response)
         {
             var responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            PluginWork.Api(path, responseBody.Length);
             if (!response.IsSuccessStatusCode)
             {
                 var (message, conflicts) = ParseError(responseBody, (int)response.StatusCode);
@@ -863,6 +1170,7 @@ public class OzServerApiClient
     {
         if (!OzServerMode.RequestsAllowed)
             throw new OzServerApiException(OzServerMode.DisabledMessage);
+        RefuseFlightPathOnSweatBox(path);
 
         var payload = JObject.FromObject(requestBody, BodySerializer).ToString(Formatting.None);
 
@@ -882,6 +1190,7 @@ public class OzServerApiClient
         using (response)
         {
             var responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            PluginWork.Api(path, responseBody.Length);
             if (!response.IsSuccessStatusCode)
             {
                 var (message, _) = ParseError(responseBody, (int)response.StatusCode);

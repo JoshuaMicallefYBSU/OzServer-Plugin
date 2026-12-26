@@ -43,7 +43,10 @@ public static class VscsTransmitMemory
     // Records the VSCS lines currently transmitting against this session's callsign. A line is
     // remembered by Name (the sector callsign vatSys builds the line from): the VSCSFrequency
     // instances do not survive a position change or a restart.
-    public static void Remember()
+    //
+    // `stillToRestore` is what a reconnect has yet to put back, and is kept: each line restored
+    // saves the panel, and a second crash part-way through would find only the lines done so far.
+    public static void Remember(IEnumerable<string> stillToRestore)
     {
         var callsign = Network.Me?.Callsign;
         if (string.IsNullOrEmpty(callsign))
@@ -53,10 +56,32 @@ public static class VscsTransmitMemory
             .Where(frequency => frequency.Transmit)
             .Select(frequency => frequency.Name)
             .Where(name => !string.IsNullOrEmpty(name))
+            .Concat(stillToRestore)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         Write(new Memory { Callsign = callsign!, SavedAt = DateTime.UtcNow, Lines = lines });
+    }
+
+    // Marks the memory as still current, without re-reading the panel: it is only written on a
+    // press, so a controller who had left the panel alone for MaxAge lost it to a crash. One that
+    // has already aged out, or is another callsign's, is left as it is.
+    public static void Touch()
+    {
+        var callsign = Network.Me?.Callsign;
+        if (string.IsNullOrEmpty(callsign))
+            return;
+
+        var memory = Read();
+        if (memory == null
+            || !string.Equals(memory.Callsign, callsign, StringComparison.OrdinalIgnoreCase)
+            || DateTime.UtcNow - memory.SavedAt > MaxAge)
+        {
+            return;
+        }
+
+        memory.SavedAt = DateTime.UtcNow;
+        Write(memory);
     }
 
     // What was transmitting when this callsign was last connected, or an empty list. Keyed by

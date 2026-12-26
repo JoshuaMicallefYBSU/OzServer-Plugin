@@ -20,12 +20,11 @@ public class SectorConflictPromptWindow : SectorMessageWindow
     {
         Name = nameof(SectorConflictPromptWindow);
 
-        AddButtonRow(
-            CreateButton(yesText, () =>
-            {
-                Answer = true;
-                Close();
-            }),
-            CreateButton(noText, Close));
+        AddButton(yesText, () =>
+        {
+            Answer = true;
+            Close();
+        });
+        AddButton(noText, Close);
     }
 }

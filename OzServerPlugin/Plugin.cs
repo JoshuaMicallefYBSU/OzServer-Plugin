@@ -21,7 +21,7 @@ public class Plugin : IPlugin
     // What the hidden built-in entry is renamed to once our own entry takes over SectorsMenuItemName.
     const string HiddenSectorsMenuItemName = "sectorsToolStripMenuItem_hiddenByOzServer";
 
-    string IPlugin.Name => Name;
+    string IPlugin.Name => _successor?.Name ?? Name;
 
     OzServerSectorsWindow? _sectorsWindow;
     // Constructed at load, unlike the lazily created windows above: they must work whether or not
@@ -37,12 +37,16 @@ public class Plugin : IPlugin
     readonly TagResumeRecovery _tagResumeRecovery;
     // Activates and positions, on reconnect, the flights OzServer still holds that vatSys has not.
     readonly FdrResumeActivation _fdrResumeActivation;
+    // Activates IFR flights approaching held sectors from uncontrolled airspace.
+    readonly InboundActivation _inboundActivation;
     // Puts the tracking controller's "C" on everyone else's copy of the label - see LabelStateMirror.
     readonly LabelStateMirror _labelStateMirror;
     // Couples an activated flight plan to the radar track carrying its callsign when vatSys will not.
     readonly CoupleAssist _coupleAssist = new();
     // Moves aircraft with their sector when one changes hands on OzServer.
     readonly SectorTagHandoff _sectorTagHandoff;
+    readonly DepartureHandoff _departureHandoff;
+    readonly DepartureAuthority _departureAuthority;
     // Previews which aircraft a staged or pending sector request would bring with it.
     readonly PendingSectorGhosts _pendingSectorGhosts;
     readonly AtisSync _atisSync;
@@ -52,6 +56,7 @@ public class Plugin : IPlugin
     // vatSys's Arrival Lists, served from OzServer rather than vatSys's own sequence server.
     readonly ArrivalListSync _arrivalListSync;
     readonly ExternalControl _externalControl;
+    readonly TasMonitor _tasMonitor;
     SelcalDebugWindow? _selcalDebugWindow;
     // Driven by Network's events: a position is handed back whether or not the Sectors window was
     // ever opened.
@@ -88,19 +93,40 @@ public class Plugin : IPlugin
     readonly List<ToolStripItem> _ozServerMenuItems = new();
     ToolStripMenuItem? _disableItem;
 
-    // Set on a second installed copy, which does nothing for the session - see DuplicateInstallGuard.
+    // Set on a copy that does nothing for the session: a second installed one (see
+    // DuplicateInstallGuard), or the build vatSys loaded once a newer one runs in its place.
     readonly bool _inactive;
+
+    // On the build vatSys loaded, the newer build it handed the session to as vatSys started, which
+    // vatSys's calls are passed on to - see LaunchHandover. Null in every other build.
+    readonly IPlugin? _successor;
 
     // An inactive copy returns before assigning the fields below; nothing reads them when it is.
 #pragma warning disable CS8618
     public Plugin()
     {
-        // Before anything else: a second copy must not start a single timer or touch vatSys.
+        // Before anything else: whether an older build started this one decides where "installed"
+        // is for everything below.
+        LaunchHandover.Receive();
+
+        // A second copy must not start a single timer or touch vatSys.
         if (!DuplicateInstallGuard.TryClaim())
         {
             _inactive = true;
             return;
         }
+
+        // A release already out is installed and started here, in this build's place. Before
+        // anything of this build is started, because nothing started here can be stopped again.
+        if (LaunchHandover.TryHandOver(this, out _successor))
+        {
+            _inactive = true;
+            return;
+        }
+
+        // By the build that runs the session, so other copies are named once and beside the
+        // version that is actually running.
+        DuplicateInstallGuard.ReportOtherCopies();
 
         // First, so every decision logged below is forwarded from the outset.
         _clientLogForwarder = new ClientLogForwarder();
@@ -108,13 +134,18 @@ public class Plugin : IPlugin
         ErrorReporter.Install();
         // Logs when vatSys's UI thread stalls, whatever is holding it - see UiStallWatchdog.
         _uiStallWatchdog = new UiStallWatchdog();
+        // Lets go of the closed windows vatSys keeps hold of - see ClosedWindowSweep.
+        ClosedWindowSweep.Start();
         // Before anything that writes MMI.SectorsControlled, so its first snapshot predates any
         // change this plugin makes to the list.
         MmiSectorWatch.Install();
         _ownershipTracker = new OzServerOwnershipTracker();
+        // vatSys no longer takes sectors held on OzServer off the scope as their controllers log on.
+        ArrivalSectorGuard.Initialise(_ownershipTracker);
         // As early as possible: its VSCSFrequenciesChanged handler has to run before VatpacPlugin's.
         VscsLines.Initialise(_ownershipTracker);
-        ExtensionLimit.Initialise();
+        // VatpacPlugin's own sector handling is switched off, wherever it is in the load order.
+        VatpacSectors.Initialise();
         // After the tracker: its connect-time grant keeps the tracker's RecentlyResumed sectors.
         _afvSectorClaimer = new AfvSectorClaimer(_ownershipTracker);
         // A request sent from a VSCS transmit press opens the Sectors window on it.
@@ -132,9 +163,12 @@ public class Plugin : IPlugin
         // lost moments after a restore - is taken back.
         _fdrSync.TagLost += lost => _tagResumeRecovery.Retake(lost);
         _fdrResumeActivation = new FdrResumeActivation();
+        _inboundActivation = new InboundActivation(_ownershipTracker);
         _labelStateMirror = new LabelStateMirror();
         // After the tracker, whose OwnershipChanged tells it a sector moved.
         _sectorTagHandoff = new SectorTagHandoff(_ownershipTracker, _fdrSync);
+        _departureHandoff = new DepartureHandoff(_ownershipTracker, _fdrSync);
+        _departureAuthority = new DepartureAuthority(_ownershipTracker);
         // After the tracker, whose own open requests it reads alongside the window's staged set.
         _pendingSectorGhosts = new PendingSectorGhosts(_ownershipTracker);
         _atisSync = new AtisSync();
@@ -161,6 +195,18 @@ public class Plugin : IPlugin
         // Reports the controllers vatSys can see, so OzServer can hold the airspace of those without
         // the plugin.
         _externalControl = new ExternalControl();
+        // Checks the TAS of every flight this controller tracks against its flight plan, for the
+        // console. Shown to nobody in vatSys.
+        _tasMonitor = new TasMonitor();
+
+        // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly); said once per session,
+        // so a training session's log shows why nothing else happened.
+        Network.Connected += (_, _) =>
+        {
+            if (!OzServerMode.Disabled && OzServerMode.SectorsOnly)
+                ActionLog.Log("OzServer", $"SweatBox ({NetworkServer.Current}) - sector ownership only; flight plans, tags, coupling, ATIS and Arrival Lists are left to vatSys",
+                    new { action = "sweatbox_sectors_only", server = NetworkServer.Current });
+        };
 
         var sectorsMenuItem = new CustomToolStripMenuItem(
             CustomToolStripMenuItemWindowType.Main,
@@ -215,21 +261,21 @@ public class Plugin : IPlugin
         // A debug window for SELCAL32 (Selcal32.cs). Not one of _ozServerMenuItems: it has nothing to
         // do with OzServer, and stays when OzServer is turned off.
         var selcalDebugItem = new ToolStripMenuItem("SELCAL Debug");
-        selcalDebugItem.Click += (_, _) =>
+        selcalDebugItem.Click += (_, _) => UiThread.Guard(() =>
         {
             if (_selcalDebugWindow == null || _selcalDebugWindow.IsDisposed)
                 _selcalDebugWindow = new SelcalDebugWindow();
             ShowWindow(_selcalDebugWindow);
-        };
+        })();
         MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
             CustomToolStripMenuItemWindowType.Main,
             CustomToolStripMenuItemCategory.Tools,
             selcalDebugItem));
 
-        // Contained: the button is the one thing here built on a custom menu category, and an
-        // exception leaving this constructor stops vatSys loading any plugin, and the profile.
-        // That includes a vatSys build without the member AddHowToButton calls, which is raised
-        // as AddHowToButton is compiled - hence a method of its own that is never inlined here.
+        // Contained: an exception leaving this constructor stops vatSys loading any plugin, and
+        // the profile. That includes a vatSys build without a member AddHowToButton names, which
+        // is raised as AddHowToButton is compiled - hence a method of its own that is never
+        // inlined here.
         try
         {
             AddHowToButton();
@@ -308,6 +354,9 @@ public class Plugin : IPlugin
             sectorsMenuItem.Item.Name = SectorsMenuItemName;
         };
         Application.Idle += repositionUnderSectors;
+
+        // Last, so only a build that has started takes the older one's place in vatSys.
+        LaunchHandover.Complete(this);
     }
 #pragma warning restore CS8618
 
@@ -498,38 +547,65 @@ public class Plugin : IPlugin
             ShowPopup(notice);
     }
 
-    // "OzServer How-To" in the main menu bar, opening the controller guide in vatSys's own browser
-    // window. Stays when OzServer is disabled: the guide covers that too, and it changes nothing.
+    // "OzServer How-To" under vatSys's Info menu, opening the controller guide in vatSys's own browser
+    // window - beside the profile's own browser entries, which open the same kind of window. Stays
+    // when OzServer is disabled: the guide covers that too, and it changes nothing.
     //
-    // vatSys only lets a plugin add an entry under a category, so the guide is added as the one entry
-    // of a custom "OzServer How-To" category, which vatSys shows as a top-level menu. Once the menu
-    // exists the entry is taken out of it and the header itself opens the guide - a top-level item
-    // with no dropdown raises Click - so it acts as a button. Until then, or if the header can't be
-    // found, the entry under it still works.
+    // It is put into the Info menu by hand. vatSys has an Info category for plugin entries
+    // (CustomToolStripMenuItemCategory.Info), but MainForm.LoadPluginMenuItem looks for a separator
+    // named "infoSeparator" in the Settings menu, finds none, and adds nothing. So the entry waits
+    // for the main window's menu to exist and is appended to Info's dropdown, after the profile's
+    // entries. The separator above those is hidden when the profile has none, and is shown so that
+    // this entry does not run on from "AIS Display".
+    //
+    // If this vatSys has no menu by that name, the entry goes under Tools through the plugin API
+    // instead, so the guide can always be reached.
     //
     // NoInlining: see the call in the constructor.
     [MethodImpl(MethodImplOptions.NoInlining)]
     void AddHowToButton()
     {
-        var entry = new ToolStripMenuItem("Open the OzServer guide");
+        var entry = new ToolStripMenuItem(HowToMenuText);
         entry.Click += (_, _) => OpenHowTo();
-        MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
-            CustomToolStripMenuItemWindowType.Main, HowToMenuText, entry));
 
-        EventHandler? makeButton = null;
-        makeButton = (_, _) =>
+        EventHandler? place = null;
+        place = (_, _) =>
         {
-            if (entry.OwnerItem is not ToolStripMenuItem header)
-                return;
+            // Raised on vatSys's UI thread between messages: nothing may escape it.
+            try
+            {
+                if (Application.OpenForms["MainForm"] is not Form { MainMenuStrip: { } menu })
+                    return;
 
-            Application.Idle -= makeButton;
-            header.DropDownItems.Remove(entry);
-            header.Click += (_, _) => OpenHowTo();
+                Application.Idle -= place;
+
+                if (menu.Items[InfoMenuName] is ToolStripMenuItem info)
+                {
+                    if (info.DropDownItems[InfoSeparatorName] is { } separator)
+                        separator.Visible = true;
+                    info.DropDownItems.Add(entry);
+                    return;
+                }
+
+                ActionLog.Log("Ui", "vatSys's Info menu wasn't found; the OzServer How-To entry is under Tools instead",
+                    new { action = "how_to_under_tools" });
+                MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
+                    CustomToolStripMenuItemWindowType.Main, CustomToolStripMenuItemCategory.Tools, entry));
+            }
+            catch (Exception ex)
+            {
+                Application.Idle -= place;
+                ActionLog.Log("Ui", $"The OzServer How-To entry couldn't be added: {ex.Message}",
+                    new { action = "how_to_button_failed" });
+            }
         };
-        Application.Idle += makeButton;
+        Application.Idle += place;
     }
 
     const string HowToMenuText = "OzServer How-To";
+    // The Info menu and the separator above its browser entries, as vatSys's MainForm names them.
+    const string InfoMenuName = "aISToolStripMenuItem";
+    const string InfoSeparatorName = "infoStripSeparator";
     const string HowToUrl = "https://ozserver.org/how-to";
 
     BaseForm? _howToWindow;
@@ -566,8 +642,12 @@ public class Plugin : IPlugin
         }
     }
 
-    void OpenSectorsWindow()
+    void OpenSectorsWindow() => UiThread.Guard(OpenSectorsWindowUnguarded)();
+
+    void OpenSectorsWindowUnguarded()
     {
+        // Guarded: a window that fails to build (14 Dec 2026 - see VatSysView.NoOwnTypesInXaml) is
+        // reported in the Errors window, instead of the exception closing vatSys.
         if (OzServerMode.Disabled)
             return;
 
@@ -611,6 +691,12 @@ public class Plugin : IPlugin
 
     public void OnFDRUpdate(FDP2.FDR updated)
     {
+        if (_successor != null)
+        {
+            _successor.OnFDRUpdate(updated);
+            return;
+        }
+
         if (_inactive || OzServerMode.Disabled)
             return;
 
@@ -623,6 +709,10 @@ public class Plugin : IPlugin
         // After TagHandoff, so an accepted incoming strip is published as this controller's
         // jurisdiction rather than in the handover state vatSys delivered.
         Isolate("FdrSync", () => _fdrSync.OnFdrUpdate(updated));
+        // One still on the ground keeps the sector of the controller who takes it next.
+        Isolate("DepAuthority", () => _departureAuthority.OnFdrUpdate(updated));
+        // A departure just airborne goes to the controller on its departure frequency (issue #17).
+        Isolate("DepHandoff", () => _departureHandoff.OnFdrUpdate(updated));
         // A flight plan just activated by hand is coupled to its radar return if vatSys will not.
         Isolate("Couple", () => _coupleAssist.OnFdrUpdate(updated));
         // A finished flight comes off the Arrival Lists straight away.
@@ -633,6 +723,12 @@ public class Plugin : IPlugin
 
     public void OnRadarTrackUpdate(RDP.RadarTrack updated)
     {
+        if (_successor != null)
+        {
+            _successor.OnRadarTrackUpdate(updated);
+            return;
+        }
+
         if (_inactive || OzServerMode.Disabled)
             return;
 
@@ -646,6 +742,7 @@ public class Plugin : IPlugin
     static void Isolate(string category, Action work)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var allocated = PluginWork.Allocated();
         try
         {
             work();
@@ -657,6 +754,9 @@ public class Plugin : IPlugin
         finally
         {
             HandlerTiming.Record(category, started);
+            PluginWork.Handler(category,
+                (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                PluginWork.Allocated() - allocated);
         }
     }
 }
